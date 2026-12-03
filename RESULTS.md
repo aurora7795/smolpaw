@@ -1587,3 +1587,24 @@ Mean per case: Gemma 15 to 62s and 9K to 27K input tokens; Qwen 31 to 76s and 18
 - The first run of this eval (label `night120`) is discarded: the fake lacked `ls`, `find`, `which` and log files, and Qwen concluded the box was broken. The commands were added before the figures above, and `apt` and `dpkg` before the resolver rerun. So the fixture was adjusted after seeing results; treat these as a baseline for later comparisons rather than a held-out test.
 
 Caveats: n=5 per cell, one seed.
+
+## Gemma 4 E2B against E4B (2026-12-03)
+
+`gemma4:e2b` (7.5 GB) against `gemma4:e4b`, Ollama, `--ctx 32768`, step cap 12, n=5 per case, same morning, the two models alternating by group, label `e2bcmp`. **Criterion, stated before the run:** E2B is a candidate for the default only if it is no more than 3 passes below E4B in each group and its median time per run is lower.
+
+| Group (runs per model) | E2B passed | E4B passed | Median seconds per run, E2B / E4B |
+|---|---|---|---|
+| Tracking and edit cases (40) | 24 | 34 | 20 / 9 |
+| Housekeeping chores (40) | 9 | 21 | 19 / 23 |
+| Linux diagnosis (35) | 8 | 24 | 15 / 29 |
+
+**Not met; E4B stays the default.** E2B is 10 to 16 passes below in every group. Times include failed runs, so E2B's shorter times on housekeeping and Linux are not time saved.
+
+- E2B matched E4B on four of the five edit cases and on `log_errors` (20/20 and 5/5).
+- E2B was 0/5 where E4B was strong on `append_keep_all` (E4B 4/5), `edit_duplicate_passage` (5/5), `biggest_files` (4/5), `stuck_downloads` (5/5), full inodes (4/5) and the crash loop (E4B 3/5).
+- Both scored 0/5 on `read_three_report` and `disk_report`; `weekly_summary` was 1/5 against 0/5.
+- The speed advantage in `tests/speed.py` (93 against 55 tok/s) does not carry over to tracking tasks, where E2B took more steps.
+
+Caveats: n=5 per case, one seed, one machine. E4B's Linux score was 27/35 the night before on a slightly earlier fixture (no `apt` outside the resolver case) and 24/35 here, which shows the size of run-to-run movement.
+
+Reproduce: for each model, `.venv/bin/python tests/eval.py --backend ollama --ctx 32768 --model <model> --n 5` with `--tracking all`, `--tracking edit`, `--housekeeping all` and `--linux all`.
