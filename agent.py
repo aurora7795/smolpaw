@@ -15,6 +15,7 @@ import threading
 import time
 from pathlib import Path
 
+import openai
 from smolagents import CodeAgent, OpenAIServerModel, ToolCallingAgent
 from smolagents.memory import ActionStep
 from smolagents.models import ChatMessage, MessageRole
@@ -142,6 +143,10 @@ class StatusModel(OpenAIServerModel):
 
     def __init__(self, *args, **kwargs):
         kwargs["client_kwargs"] = {**(kwargs.get("client_kwargs") or {}), "max_retries": 0}
+        if model_status.is_loopback(kwargs.get("api_base") or ""):
+            # A proxy in the environment must not capture a local model server (#152). Only this client: the
+            # agent's own requests and commands keep the proxy settings.
+            kwargs["client_kwargs"]["http_client"] = openai.DefaultHttpxClient(trust_env=False)
         kwargs.setdefault("retry", False)
         super().__init__(*args, **kwargs)
         self.retries = model_status.max_retries()

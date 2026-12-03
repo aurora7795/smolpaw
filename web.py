@@ -29,6 +29,7 @@ from urllib.parse import parse_qs, urlparse
 
 import generic_tools as g
 import file_edit
+import model_status
 import schedules
 import secret_store
 from agent import BACKENDS, MAX_STEPS, build_agent, load_env, run_request
@@ -201,7 +202,7 @@ def release_model(backend: str, model: str) -> None:
             req = urllib.request.Request(BACKENDS[backend]["url"].removesuffix("/v1") + "/api/generate",
                                          data=json.dumps({"model": model, "keep_alive": 0}).encode(),
                                          headers={"Content-Type": "application/json"})
-            urllib.request.urlopen(req, timeout=10).close()
+            model_status.urlopen(req, timeout=10).close()
         elif backend == "lmstudio":
             lms = shutil.which("lms") or str(Path.home() / ".lmstudio" / "bin" / "lms")
             if os.path.exists(lms):
@@ -626,7 +627,7 @@ def list_models(backend: str) -> list[str]:
     try:
         req = urllib.request.Request(BACKENDS[backend]["url"] + "/models",
                                      headers={"Authorization": f"Bearer {BACKENDS[backend]['key']}"})
-        with urllib.request.urlopen(req, timeout=3) as r:
+        with model_status.urlopen(req, timeout=3) as r:
             data = json.loads(r.read(1_000_000))
         ids = (str(m["id"]) for m in data.get("data", []) if isinstance(m, dict) and "id" in m)
         return sorted(i for i in ids if "embed" not in i.lower())  # embedding models cannot chat

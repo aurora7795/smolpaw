@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import generic_tools as g  # noqa: E402
 import schedules  # noqa: E402
+import model_status
 import web  # noqa: E402
 
 tmp = Path(tempfile.mkdtemp())
@@ -309,12 +310,12 @@ class FakeResponse:
         pass
 
 
-real_urlopen = urllib.request.urlopen
+real_urlopen = model_status.urlopen
 payload = {"data": [{"id": "qwen3.5-9b-mlx"}, {"id": "text-embedding-nomic-embed-text-v1.5"},
                     {"id": "google/gemma-4-e4b"}, {"id": "nomic-embed-text:latest"}]}
-urllib.request.urlopen = lambda req, timeout=None: FakeResponse(json.dumps(payload).encode())
+model_status.urlopen = lambda req, timeout=None: FakeResponse(json.dumps(payload).encode())
 listed = web.list_models("lmstudio")
-urllib.request.urlopen = real_urlopen
+model_status.urlopen = real_urlopen
 check("embedding models are left out of the model list", listed == ["google/gemma-4-e4b", "qwen3.5-9b-mlx"])
 
 sent = {}
@@ -325,9 +326,9 @@ def fake_urlopen(req, timeout=None):
     return FakeResponse(b"{}")
 
 
-urllib.request.urlopen = fake_urlopen
+model_status.urlopen = fake_urlopen
 web.release_model("ollama", "qwen3.5:9b")
-urllib.request.urlopen = real_urlopen
+model_status.urlopen = real_urlopen
 check("Ollama is told to drop the model at once", sent.get("url") == "http://127.0.0.1:11434/api/generate"
       and sent.get("body") == {"model": "qwen3.5:9b", "keep_alive": 0})
 
@@ -345,13 +346,13 @@ def boom(req, timeout=None):
     raise OSError("down")
 
 
-urllib.request.urlopen = boom
+model_status.urlopen = boom
 try:
     web.release_model("ollama", "x")
     survived = True
 except Exception:  # noqa: BLE001
     survived = False
-urllib.request.urlopen = real_urlopen
+model_status.urlopen = real_urlopen
 check("an unreachable server does not break a switch", survived)
 
 page = web.PAGE
