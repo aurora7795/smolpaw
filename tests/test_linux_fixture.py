@@ -60,6 +60,10 @@ check("ordinary exploring commands work", all(lf.run("healthy", 0, c)[1] == 0 fo
 check("the log files hold the same evidence as the journal", "Killed process" in out("oom_kill", "grep -i 'killed process' /var/log/syslog")
       and "Killed process" not in out("healthy", "cat /var/log/syslog"))
 
+check("apt exists, and update fails only where the resolver is broken", out("healthy", "which apt dpkg")
+      and "Temporary failure" in out("bad_resolver", "sudo apt update") and lf.run("healthy", 0, "apt-get update")[1] == 0
+      and lf.run("healthy", 0, "apt install x")[1] != 0)
+
 # --- the fake ssh and the checks ---
 old_path = os.environ["PATH"]
 built = lf.build(Path(tempfile.mkdtemp()), "full_disk")

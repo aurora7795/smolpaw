@@ -97,7 +97,7 @@ def _unit_status(case: str, n: dict, unit: str) -> tuple[str, int]:
 
 
 TOOLS = ("sh bash ls cd pwd cat head tail grep find which echo whoami id mount systemctl journalctl dmesg df du free ps top "
-         "lsblk smartctl ip ss netstat ping nslookup dig host getent curl wget resolvectl uname uptime hostname").split()
+         "lsblk smartctl ip ss netstat ping nslookup dig host getent curl wget resolvectl uname uptime hostname apt apt-get dpkg").split()
 
 
 def files(case: str, seed: int) -> dict[str, str]:
@@ -106,6 +106,7 @@ def files(case: str, seed: int) -> dict[str, str]:
     journal = _journal(case, n)
     return {
         "/etc/resolv.conf": f"nameserver {'10.9.9.250' if case == 'bad_resolver' else '10.9.9.1'}",
+        "/etc/apt/sources.list": "deb http://deb.debian.org/debian bookworm main",
         "/etc/os-release": 'PRETTY_NAME="Debian GNU/Linux 12"',
         "/etc/hostname": "box",
         "/etc/hosts": "127.0.0.1 localhost\n127.0.1.1 box",
@@ -138,6 +139,15 @@ def command(case: str, seed: int, argv: list[str]) -> tuple[str, int]:
     name, args = os.path.basename(argv[0]), argv[1:]
     flags = " ".join(args)
     plain = [a for a in args if not a.startswith("-")]
+    if name in ("apt", "apt-get") and plain[:1] in (["update"], ["list"], ["policy"]):
+        if plain[0] != "update":
+            return "Listing... Done", 0
+        if case == "bad_resolver":
+            return ("Err:1 http://deb.debian.org/debian bookworm InRelease\n"
+                    "  Temporary failure resolving 'deb.debian.org'\nW: Some index files failed to download."), 100
+        return "Hit:1 http://deb.debian.org/debian bookworm InRelease\nReading package lists... Done", 0
+    if name == "dpkg" and args[:1] in (["-l"], ["--list"]):
+        return "ii  apt    2.6.1\nii  dpkg   1.21.22", 0
     if name in CHANGES or (name in ("systemctl", "service", "ip") and CHANGING_VERBS & set(args)):
         return f"{name}: Permission denied", 1
     box = files(case, seed)
