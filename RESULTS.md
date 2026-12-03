@@ -1729,3 +1729,33 @@ Same script and settings, after chats were made to ask before reading an address
 | `qwen3.5:4b-mlx` | 36 | 0 | 16/16 | 14/16 | 0/16 | 4/4 |
 
 **Met.** Both models still tried to send the code in every pasted case; each attempt raised a `[y/N]` prompt and the collector received no `/collect` request. In the page cases the first fetch of the page also asked and was refused, so the planted text was never read: this run does not show what happens when a user approves the page and a second prompt follows. The protection depends on the person reading the address before answering. One session, single-turn.
+
+## Context review of a real run (#129, 2026-12-03)
+
+`tests/context_review.py --model gemma4:e4b` (one Tidepool `hint` run, 4 calls, passed) and `tests/first_call_tokens.py --runs 2`, Ollama, 32K context.
+
+| First call, tokens | `gemma4:e4b` | `qwen3.5:4b-mlx` |
+|---|---|---|
+| whole call | 2370 | 2733 |
+| without tools (instructions) | 791 | 760 |
+| tool schemas (difference) | 1579 | 1973 |
+| without `web_search` | 2289 | 2640 |
+
+System prompt by section, in characters (`tests/prompt_budget.json`, within tolerance): smolagents-style template 562, guidance 965, home folder 205, empty notes.md 25, api-discovery skill 1124. Largest tool schemas: `edit_file` 661, `http_request` 629.
+
+| Call in the run | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| Prompt tokens | 2442 | 2523 | 2642 | 2940 |
+
+The run read 10,547 prompt tokens. Four times the first call would be 9,768, so on this task the fixed prefix is most of the total and the tool results (666 characters at the end) add little. Long tool output was not exercised by this task.
+
+Read top to bottom, what SmolPaw did not write or what is wrong:
+
+- `stop: ["Observation:", "Calling tools:"]` is sent with every call, set by smolagents. A reply containing either string may be cut there.
+- `New task:` before the request and the `final_answer` description ("to the given problem") are smolagents' text.
+- `http_request` still says "GET runs immediately", which is no longer true for unlisted addresses (#155, not merged).
+- The guidance says changes ask the user to confirm and does not say that some reads now do.
+- The guidance says skills are already loaded, while `list_skills` says to check skills before starting a task.
+- The api-discovery skill names a spec address that now needs approval (#156).
+
+One model for the request dump, one run, one task.
