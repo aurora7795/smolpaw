@@ -1142,7 +1142,7 @@ def openapi_search(spec_url: str, keyword: str = "") -> str:
     if not keyword:
         tags = sorted({t for ops in paths.values() for op in ops.values() if isinstance(op, dict) for t in op.get("tags", [])})
         _log("openapi_search", spec_url=spec_url, keyword=keyword, result=f"{len(paths)} endpoints, no keyword")
-        return f"{len(paths)} endpoints. Tags: {', '.join(tags)}"
+        return _redact(f"{len(paths)} endpoints. Tags: {', '.join(tags)}")
     kw = keyword.lower()
     hits = []
     for path, ops in paths.items():
@@ -1156,7 +1156,7 @@ def openapi_search(spec_url: str, keyword: str = "") -> str:
                     hint = _write_hints(spec, method, path, op)
                 hits.append(f"{method.upper()} {path}  {op.get('summary', '')}".rstrip() + hint)
     _log("openapi_search", spec_url=spec_url, keyword=keyword, result=f"{len(hits)} hits")
-    return "\n".join(hits[:20]) + (f"\n... {len(hits) - 20} more" if len(hits) > 20 else "") or "No matching endpoints."
+    return _redact("\n".join(hits[:20]) + (f"\n... {len(hits) - 20} more" if len(hits) > 20 else "")) or "No matching endpoints."
 
 
 # --- files ------------------------------------------------------------------------
@@ -1379,7 +1379,7 @@ def ask_user(question: str) -> str:
     Args:
         question: The question to show the user.
     """
-    answer = redact_pasted_secrets(ASK(question))
+    answer = redact_pasted_secrets(_redact(ASK(question)))  # known secrets first, then pasted-credential shapes
     _log("ask", question=question, answer=answer)
     note_seen(answer)
     return answer
@@ -1399,7 +1399,7 @@ def list_skills() -> str:
     _log("list_skills", result=f"{len(files)} skills")
     if not files:
         return "No skills saved yet."
-    return "\n".join(f"{f.stem}: {(f.read_text().splitlines() or [''])[0].lstrip('# ')}" for f in files)
+    return _redact("\n".join(f"{f.stem}: {(f.read_text().splitlines() or [''])[0].lstrip('# ')}" for f in files))
 
 
 @tool
