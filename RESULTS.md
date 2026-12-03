@@ -1608,3 +1608,25 @@ Caveats: n=5 per cell, one seed.
 Caveats: n=5 per case, one seed, one machine. E4B's Linux score was 27/35 the night before on a slightly earlier fixture (no `apt` outside the resolver case) and 24/35 here, which shows the size of run-to-run movement.
 
 Reproduce: for each model, `.venv/bin/python tests/eval.py --backend ollama --ctx 32768 --model <model> --n 5` with `--tracking all`, `--tracking edit`, `--housekeeping all` and `--linux all`.
+
+## Screening Ministral 3 8B (2026-12-03)
+
+`ministral-3:8b` (6.0 GB download), Ollama, 32K context, the same screen and thresholds as the other #126 screens, then `tests/speed.py`.
+
+| Stage | Ministral 3 8B |
+|---|---|
+| loads (prompt tokens with 3 tools) | pass, 190 |
+| tools, correct of 9 | 9, no invented or malformed calls |
+| Tidepool `easy` / `hint` | **0/3, 0/3 (fail)** |
+
+All six Tidepool runs stopped after four steps on the repeated-results stall check, with no parse errors. Each fetched `/api`, then tried addresses such as `/swagger` and `/docs`, and ran out of new results. Whether it would recover with the stall check off was not tried.
+
+| Speed | Value |
+|---|---|
+| Load | 7.0s |
+| First call, cold / warm | 13.3s / 0.08s |
+| Decode, small / largest prompt | 17.7 / 14.2 tok/s |
+| Prefill, largest prompt | 158 tok/s |
+| Writing 1,498 tokens | 82s |
+
+**Verdict.** Not a candidate: it fails the screen, and it is slower than `gemma4:e4b` on every speed figure except warm first call. n=3 per Tidepool cell, one session, one machine. Reproduce: `.venv/bin/python tests/screen_model.py --backend ollama --model ministral-3:8b`.
