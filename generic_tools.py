@@ -4,7 +4,7 @@ Generic tools for the SmolPaw agent, with a Python-side confirmation layer.
 The model gets a shell, HTTP, files, skills and a way to ask the user. Every
 safety rule lives here, not in the prompt, so the model cannot talk its way past it:
 
-  - read-only commands inside workspace/ and skills/ run freely; HTTP GET runs freely
+  - read-only commands inside workspace/ and skills/ run freely; HTTP GET runs freely for services in the notes
   - anything else asks the user [y/N] first (writes, other HTTP methods, other commands)
   - API keys are added by the harness for hosts listed in notes.md; the model never sees them
   - .env files can never be read or written
@@ -67,8 +67,12 @@ def _declined() -> str:
     return DECLINED_UNATTENDED if UNATTENDED else DECLINED
 
 
+_ASK_LOCK = threading.Lock()  # tools can run in parallel threads: one prompt at a time, so a "y" answers what it shows
+
+
 def _ask(prompt: str) -> bool:
-    return input(f"\n{prompt} [y/N] ").strip().lower() == "y"
+    with _ASK_LOCK:
+        return input(f"\n{prompt} [y/N] ").strip().lower() == "y"
 
 
 # The eval harness replaces these to script answers.
@@ -696,16 +700,28 @@ def _web_restricted() -> bool:
 
 
 def _web_declined(desc: str, url: str = "") -> bool:
-    """Whether a read must not be sent. In a restricted run it needs approval, which nobody is there to give."""
-    if not _web_restricted() or (url and _is_service(url)):
+    """Whether a read must not be sent. An address that is not a service in the notes can carry data out, so it needs
+    approval (#151, #154), which an unattended run cannot get. Search (no url) is free in a chat."""
+    if url and _is_service(url):
+        return False
+    if UNATTENDED and UNATTENDED_WEB:
+        return False
+    if not url and not UNATTENDED:
         return False
     return not _approved(_redact(desc))
+
+
+def _follow_redirects(url: str) -> bool:
+    """A service must not be able to send an unprompted read elsewhere; an address the user approved may redirect."""
+    if UNATTENDED:
+        return UNATTENDED_WEB
+    return not _is_service(url)
 
 
 def _verify_write(method: str, url: str, data, r: requests.Response) -> str:
     """Best-effort check of what a write actually did (#19), beyond the status code it returned.
 
-    A follow-up GET only; never asks for approval (GET already runs freely) and never reaches the
+    A follow-up GET only; never asks for approval (the write it follows was already approved) and never reaches the
     model, only the human-readable [Harness says] report, so it has no prompt cost. Best-effort:
     any failure here is reported, never raised, since the original write's own result still stands.
     """
@@ -839,7 +855,7 @@ def http_request(method: str, url: str, body: str = "") -> str:
     try:
         headers = {"User-Agent": USER_AGENT, **_auth_headers(url)}  # some sites refuse requests without one
         # A redirect could lead a restricted run away from the service it was allowed to reach.
-        r = requests.request(method, url, json=data, headers=headers, timeout=30, allow_redirects=not _web_restricted())
+        r = requests.request(method, url, json=data, headers=headers, timeout=30, allow_redirects=_follow_redirects(url))
     except requests.RequestException as exc:
         if method != "GET":
             ACTIONS.append(f"{method} {url} -> outcome unknown ({type(exc).__name__})")
@@ -939,7 +955,7 @@ def fetch_page(url: str, query: str = "") -> str:
         return _declined()
     try:
         headers = {"User-Agent": USER_AGENT, **_auth_headers(url)}
-        r = requests.get(url, headers=headers, timeout=30, allow_redirects=not _web_restricted())
+        r = requests.get(url, headers=headers, timeout=30, allow_redirects=_follow_redirects(url))
     except requests.RequestException as exc:
         _log("fetch_page", url=url, query=query, status="error", hits=0, result=f"error ({type(exc).__name__})")
         return _clip(_redact(f"ERROR: {exc}"))
@@ -1147,7 +1163,7 @@ def openapi_search(spec_url: str, keyword: str = "") -> str:
         if _web_declined(f"openapi_search {spec_url}", spec_url):
             return _declined()
         try:
-            r = requests.get(spec_url, timeout=30, allow_redirects=not _web_restricted())
+            r = requests.get(spec_url, timeout=30, allow_redirects=_follow_redirects(spec_url))
             _SPECS[spec_url] = r.json()
         except (requests.RequestException, ValueError) as exc:
             _log("openapi_search", spec_url=spec_url, keyword=keyword, result=f"error: not a spec ({type(exc).__name__})")

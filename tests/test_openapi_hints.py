@@ -16,6 +16,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import generic_tools as g  # noqa: E402
 from tests import eval as ev  # noqa: E402
 
+g.CONFIRM = lambda desc: True  # reads of the unlisted test server would ask (#154)
+
 g.LOG_DIR = Path(tempfile.mkdtemp()) / "logs"
 failed = 0
 

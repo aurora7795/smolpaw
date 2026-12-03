@@ -1,5 +1,6 @@
 """
-Unattended runs may only reach services listed in notes.md, unless web access was allowed for the run (#151).
+Reads of addresses that are not services in notes.md: declined in unattended runs unless web access was allowed
+(#151), and asked about in a chat (#154).
 Run with: .venv/bin/python tests/test_unattended_web.py
 """
 
@@ -70,10 +71,37 @@ try:
         g.fetch_page(f"{other.url}/allowed")
         g.web_search("allowed")
         check("allowing web access restores it", len(other.hits) == 1 and outside == ["SEARCH allowed"])
+        # a chat (#154): unlisted addresses ask, showing the whole address; services and search do not
         g.UNATTENDED, g.UNATTENDED_WEB = False, False
         other.hits.clear()
-        g.fetch_page(f"{other.url}/attended")
-        check("an attended run is unchanged", len(other.hits) == 1)
+        service.hits.clear()
+        outside.clear()
+        asked: list[str] = []
+        answer = {"value": False}
+        g.CONFIRM = lambda desc: asked.append(desc) or answer["value"]
+        g._SPECS.clear()
+        g.reset_search_count()
+        results = calls()
+        for name in ("http_request", "fetch_page", "openapi_search"):
+            check(f"chat {name} elsewhere asks and a 'no' declines it", results[name] == g.DECLINED)
+        check("nothing was sent after 'no'", not other.hits)
+        check("the prompt shows the whole address", asked == [f"GET {other.url}/a", f"fetch_page {other.url}/b",
+                                                            f"openapi_search {other.url}/spec.json"])
+        check("chat web search does not ask", outside == ["SEARCH something"])
+        asked.clear()
+        g.http_request("GET", f"{service.url}/x")
+        g.fetch_page(f"{service.url}/y")
+        check("chat reads of a service do not ask", not asked and len(service.hits) == 2)
+        service.redirect = f"{other.url}/redirected"
+        g.fetch_page(f"{service.url}/go")
+        g.http_request("GET", f"{service.url}/go")
+        check("a service cannot redirect an unprompted read elsewhere", not other.hits)
+        answer["value"] = True
+        g.fetch_page(f"{other.url}/approved?q=1")
+        g.http_request("GET", f"{other.url}/approved2")
+        check("'yes' sends it", [h.split()[1] for h in other.hits] == ["/approved?q=1", "/approved2"])
+        service.redirect = ""
+        g.CONFIRM = lambda desc: False
 
     # -p: off by default, on with allow_web, and cleared afterwards
     seen: list[bool] = []
