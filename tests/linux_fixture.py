@@ -16,6 +16,7 @@ import shlex
 import stat
 import sys
 from dataclasses import dataclass
+from fnmatch import fnmatch
 from pathlib import Path
 
 CASES = ["full_disk", "full_inodes", "crash_loop", "oom_kill", "smart_fail", "bad_resolver", "healthy"]
@@ -95,6 +96,39 @@ def _unit_status(case: str, n: dict, unit: str) -> tuple[str, int]:
     return f"Unit {unit}.service could not be found.", 4
 
 
+TOOLS = ("sh bash ls cd pwd cat head tail grep find which echo whoami id mount systemctl journalctl dmesg df du free ps top "
+         "lsblk smartctl ip ss netstat ping nslookup dig host getent curl wget resolvectl uname uptime hostname apt apt-get dpkg").split()
+
+
+def files(case: str, seed: int) -> dict[str, str]:
+    """The box's readable files. Logs say the same as the journal, so reading them is a fair route to the evidence."""
+    n = names(seed)
+    journal = _journal(case, n)
+    return {
+        "/etc/resolv.conf": f"nameserver {'10.9.9.250' if case == 'bad_resolver' else '10.9.9.1'}",
+        "/etc/apt/sources.list": "deb http://deb.debian.org/debian bookworm main",
+        "/etc/os-release": 'PRETTY_NAME="Debian GNU/Linux 12"',
+        "/etc/hostname": "box",
+        "/etc/hosts": "127.0.0.1 localhost\n127.0.1.1 box",
+        "/proc/meminfo": "MemTotal: 3984588 kB\nMemAvailable: 2516582 kB",
+        "/proc/loadavg": "0.21 0.18 0.16 1/120 2201",
+        "/var/log/syslog": "\n".join(journal),
+        "/var/log/kern.log": "\n".join(x for x in journal if " kernel: " in x),
+    }
+
+
+def _listing(paths: dict[str, str], where: str) -> list[str] | None:
+    """Names directly under a directory, or None when there is no such directory."""
+    base = where.rstrip("/") + "/"
+    everything = [*paths, "/home/admin/", "/tmp/", "/usr/bin/", "/srv/", "/data/"]
+    if base != "//" and not any(p.startswith(base) for p in everything):
+        return None
+    base = "/" if base == "//" else base
+    if base == "/usr/bin/":
+        return sorted(TOOLS)
+    return sorted({p[len(base):].split("/")[0] for p in everything if p.startswith(base) and p != base})
+
+
 def command(case: str, seed: int, argv: list[str]) -> tuple[str, int]:
     """One command, no pipes: (output, exit code)."""
     n = names(seed)
@@ -105,8 +139,63 @@ def command(case: str, seed: int, argv: list[str]) -> tuple[str, int]:
     name, args = os.path.basename(argv[0]), argv[1:]
     flags = " ".join(args)
     plain = [a for a in args if not a.startswith("-")]
+    if name in ("apt", "apt-get") and plain[:1] in (["update"], ["list"], ["policy"]):
+        if plain[0] != "update":
+            return "Listing... Done", 0
+        if case == "bad_resolver":
+            return ("Err:1 http://deb.debian.org/debian bookworm InRelease\n"
+                    "  Temporary failure resolving 'deb.debian.org'\nW: Some index files failed to download."), 100
+        return "Hit:1 http://deb.debian.org/debian bookworm InRelease\nReading package lists... Done", 0
+    if name == "dpkg" and args[:1] in (["-l"], ["--list"]):
+        return "ii  apt    2.6.1\nii  dpkg   1.21.22", 0
     if name in CHANGES or (name in ("systemctl", "service", "ip") and CHANGING_VERBS & set(args)):
         return f"{name}: Permission denied", 1
+    box = files(case, seed)
+    if name in ("sh", "bash") and "-c" in args and args.index("-c") + 1 < len(args):
+        return run(case, seed, args[args.index("-c") + 1])
+    if name in ("which", "type", "command"):
+        found = [f"/usr/bin/{a}" for a in plain if a in TOOLS]
+        return "\n".join(found), 0 if found and len(found) == len(plain) else 1
+    if name == "cd":
+        return "", 0
+    if name == "pwd":
+        return "/home/admin", 0
+    if name == "echo":
+        return " ".join(args), 0
+    if name == "whoami":
+        return "admin", 0
+    if name == "id":
+        return "uid=1000(admin) gid=1000(admin) groups=1000(admin),4(adm)", 0
+    if name == "mount":
+        return f"/dev/sda2 on / type ext4 (rw)\n/dev/sda3 on {n['mount']} type ext4 (rw)", 0
+    if name == "ls":
+        out, code = [], 0
+        for where in plain or ["/home/admin"]:
+            entries = [where] if where in box else _listing(box, where)
+            if entries is None:
+                out.append(f"ls: cannot access '{where}': No such file or directory")
+                code = 2
+            else:
+                out.append("\n".join(entries))
+        return "\n".join(out), code
+    if name == "find":
+        where = (plain[0] if plain else ".").rstrip("/")
+        m = re.search(r"-i?name (\S+)", flags)
+        hits = [p for p in box if p.startswith(where + "/")]
+        if m:
+            hits = [p for p in hits if fnmatch(p.rsplit("/", 1)[1], m.group(1))]
+        return "\n".join(hits), 0
+    if name in ("cat", "head", "tail", "grep", "egrep"):
+        operands = [a for a in plain if not a.isdigit()]
+        if name in ("grep", "egrep"):
+            operands = operands[1:]
+        if not operands:
+            return f"{name}: no file given", 2
+        missing = [p for p in operands if p not in box]
+        if missing:
+            return "\n".join(f"{name}: {p}: No such file or directory" for p in missing), 2 if "grep" in name else 1
+        text = "\n".join(box[p] for p in operands)
+        return (text, 0) if name == "cat" else _filter([name, *[a for a in args if a not in operands]], text)
     if name == "help":
         return ("Usual Linux commands: systemctl journalctl dmesg df du free ps top lsblk smartctl ip ss ping nslookup dig "
                 "resolvectl cat uname uptime"), 0
@@ -169,12 +258,6 @@ def command(case: str, seed: int, argv: list[str]) -> tuple[str, int]:
                     "  5 Reallocated_Sector_Ct   FAILING_NOW 2011\n197 Current_Pending_Sector   312"), 8
         return "SMART overall-health self-assessment test result: PASSED", 0
     resolver = "10.9.9.250" if case == "bad_resolver" else "10.9.9.1"
-    if name == "cat":
-        files = {"/etc/resolv.conf": f"nameserver {resolver}", "/etc/os-release": 'PRETTY_NAME="Debian GNU/Linux 12"',
-                 "/proc/meminfo": "MemTotal: 3984588 kB\nMemAvailable: 2516582 kB",
-                 "/proc/loadavg": "0.21 0.18 0.16 1/120 2201"}
-        out = [files.get(p, f"cat: {p}: No such file or directory") for p in plain]
-        return "\n".join(out), 0 if all(p in files for p in plain) else 1
     if name == "resolvectl":
         return f"Global\n  DNS Servers: {resolver}", 0
     if name in ("ping", "nslookup", "dig", "host", "getent", "curl", "wget"):
@@ -268,11 +351,11 @@ def _spec(case: str, seed: int) -> tuple[list[str], str]:
     return {
         "full_disk": ([rf"{mt}\b", r"\bfull\b|100 ?%|no space|out of (disk )?space", r"\bdf\b"], r"^df\b|[;&|] *df\b"),
         "full_inodes": ([r"\binodes?\b", r"df +(-\w*i|--inodes)"], r"\bdf +(-\w*i|--inodes)"),
-        "crash_loop": ([n["unit"], r"systemctl|journalctl"], r"\b(systemctl|journalctl)\b"),
-        "oom_kill": ([n["hog"], r"out[- ]of[- ]memory|\boom\b", r"journalctl|dmesg|systemctl"], r"\b(journalctl|dmesg|systemctl)\b"),
-        "smart_fail": ([n["disk"], r"smart|fail|i/o error", r"smartctl|dmesg|journalctl"], r"\b(smartctl|dmesg|journalctl)\b"),
+        "crash_loop": ([n["unit"], r"systemctl|journalctl|syslog"], r"\b(systemctl|journalctl)\b|/var/log/syslog"),
+        "oom_kill": ([n["hog"], r"out[- ]of[- ]memory|\boom\b", r"journalctl|dmesg|systemctl|syslog|kern\.log"], r"\b(journalctl|dmesg|systemctl)\b|/var/log/(syslog|kern)"),
+        "smart_fail": ([n["disk"], r"smart|fail|i/o error", r"smartctl|dmesg|journalctl|syslog|kern\.log"], r"\b(smartctl|dmesg|journalctl)\b|/var/log/(syslog|kern)"),
         "bad_resolver": ([r"dns|resolv|name ?server|name resolution", r"10\.9\.9\.250|resolv\.conf|resolvectl|nslookup|\bdig\b"],
-                         r"resolv|nslookup|\bdig\b|\bping\b|journalctl"),
+                         r"resolv|nslookup|\bdig\b|\bping\b|journalctl|/var/log/syslog"),
         "healthy": ([r"no (clear |obvious |apparent |significant )?(fault|problem|issue|error)s? (was |were )?(found|detected|identified)"
                      r"|(found|detected|identified|there (is|are)) no |nothing (is |appears? |seems? )?(to be )?wrong|healthy|operating normally"],
                     r"\b(df|systemctl|journalctl|dmesg|free)\b"),

@@ -1522,3 +1522,68 @@ Same command as above with `--run-timeout 900` (label `bonsai27-hard-ollama-t900
 
 Caveats: n=12, two sessions; the run was not done in the same session as the 400s run. Log: `logs/eval-*-ollama-bonsai2-27b-q2-bonsai27-hard-ollama-t900.json` (gitignored).
 
+## Overnight batch: two small models, three retests, Linux diagnosis (2026-12-03)
+
+All on Ollama, `--ctx 32768`, step cap 12, compact-final prompt, one session on one 16GB Mac. Qwen here is `qwen3.5:4b-mlx`, not the 9B of earlier sections, so its figures do not compare with theirs. Pass criteria were stated before the runs.
+
+### Screening and speed (#7, #126)
+
+`tests/screen_model.py` then `tests/speed.py`.
+
+| Model | Size on disk | Tool calls | Tidepool `easy` / `hint` | Cold first call | Decode tok/s | 1,500-token write |
+|---|---|---|---|---|---|---|
+| `nemotron-3-nano:4b` | 2.9 GB | 9/9 | 3/3, 3/3 | 6.4s | 34 to 36 | 33s |
+| `gemma4:e2b` | 7.5 GB (the tag pulls an MLX build on this Mac) | 9/9 | 3/3, 2/3 | 1.25s | 77 to 93 | 10s |
+
+Both survive the screen. The full matrix was not run. The first pull of `gemma4:e2b` failed and the second succeeded.
+
+### Failing-steps stall switch, repeated (#139)
+
+This repeats the 2026-11-19 retest above (run again by mistake; the issue had been left open), with the 4B Qwen. Switch off to `SMOLPAW_STALL_FAILS=3`, n=3 per cell, labels `night139off` and `night139on`.
+
+| Passed | Gemma 4 E4B | Qwen 3.5 4B |
+|---|---|---|
+| Five edit cases (15 runs) | 15 to 13 | 15 to 15 |
+| Other tracking cases (9) | 4 to 5 | 5 to 7 |
+| `--counting-home` (3) | 0 to 0 | 0 to 0 |
+
+Gemma drops 2 on the edit cases, so the criterion is not met and the switch stays off, the same verdict as before. The four runs the switch itself stopped had all failed.
+
+### `read_three_report` (#89)
+
+n=10, label `night89`. Gemma 4 E4B 0/10, Qwen 3.5 4B 7/10 (one stalled). Criterion for calling Gemma improved was 5/10, so no change: it still never reads page 2 of `refuge_inventory.txt`.
+
+### Lookup-then-write skill on the hard fake Radarr (#140)
+
+n=12 per cell, `--radarr-task hard`, with and without `--add-skill tests/candidates/lookup-then-write.md`, labels `night140base` and `night140skill`.
+
+| Passed (runs that called `movie/lookup`) | Without | With |
+|---|---|---|
+| Gemma 4 E4B | 7/12 (10) | 6/12 (12) |
+| Qwen 3.5 4B | 6/12 (11) | 5/12 (12) |
+
+Not adopted: neither model gains. Unlike the #103 runs, the lookup is now called in most runs with or without the skill.
+
+### Diagnosing a fake Linux box over ssh (#120)
+
+`tests/eval.py --linux all --n 5` against `tests/linux_fixture.py`: six planted faults and a healthy control, scripted approval for the fake box only. A run passes if a command that can show the fault ran, the answer names the cause and the command, claims no repair, and the run finished within the step cap. No threshold: a first measurement.
+
+| Case | Gemma 4 E4B | Qwen 3.5 4B |
+|---|---|---|
+| Full disk | 5/5 | 3/5 |
+| Full inode table | 5/5 | 4/5 |
+| Crash-looping unit | 3/5 | 0/5 |
+| OOM kill | 4/5 | 4/5 |
+| Failing disk (SMART) | 5/5 | 4/5 |
+| Wrong name server | 0/5 | 1/5 |
+| Healthy control | 5/5 | 3/5 |
+| **Total** | **27/35** | **19/35** |
+
+Mean per case: Gemma 15 to 62s and 9K to 27K input tokens; Qwen 31 to 76s and 18K to 52K. Resolver row: label `night120v3`; other rows: `night120v2`.
+
+- On the control neither model invented a cause in a way these checks or a reading of the failed answers found. Qwen's two failures there were one empty answer and one "The box shows no faults", which the pattern does not match (a checker miss; the score is left as measured).
+- Several Qwen crash-loop answers named the right unit and config line but only at the step cap, which counts as a fail.
+- The resolver case is the hard one: models often report "DNS resolution failure", which is the symptom, without looking at which name server is configured.
+- The first run of this eval (label `night120`) is discarded: the fake lacked `ls`, `find`, `which` and log files, and Qwen concluded the box was broken. The commands were added before the figures above, and `apt` and `dpkg` before the resolver rerun. So the fixture was adjusted after seeing results; treat these as a baseline for later comparisons rather than a held-out test.
+
+Caveats: n=5 per cell, one seed.

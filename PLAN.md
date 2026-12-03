@@ -1,6 +1,6 @@
 # SmolPaw — Plan and Status
 
-Last updated 2026-11-14. Measured results are in [RESULTS.md](RESULTS.md).
+Last updated 2026-12-03. Measured results are in [RESULTS.md](RESULTS.md).
 
 ## Goal
 
@@ -220,6 +220,7 @@ Tracked as GitHub issues:
     - Risks to keep in view: prompt creep past 5K without a measured gain; moving safety into the prompt to save code (it stays in Python); one invented API plus one real service is thin evidence for "general"; SmallCode's and effGen's benchmark numbers are their own and stay quoted as claims.
 43. Exploratory run, "what is the weather in london right now" (2026-11-26, Bonsai 2 9B): ddgs returned empty three times, the search cap ran out, the model guessed a keyed API (HTTP 401) and the run stopped early. The search flake is fixed (an empty ddgs result is retried once, empty searches no longer use the cap; see CHANGELOG). Open: a keyless weather source for the model to try, a prompt change that needs the merge-gate measurement: [#147](https://github.com/aurora7795/smolpaw/issues/147). Related: [#51](https://github.com/aurora7795/smolpaw/issues/51).
 44. Speed per model (2026-11-27, [#148](https://github.com/aurora7795/smolpaw/issues/148), done): `tests/speed.py` and `tests/task_times.py`, with the table in RESULTS.md. Gemma 4 E4B is the fastest to respond (3.9s cold first call, 55 tok/s) and is now the default Ollama model, but is weaker than Qwen at reading several files and at detail summaries. `qwen3.5:9b` was replaced on Ollama by `qwen3.5:4b-mlx`, which passed the screen and the multi-file reading cases (7/10, 9/10). Next candidates to screen with [#126](https://github.com/aurora7795/smolpaw/issues/126), then `tests/speed.py`: Gemma 4 E2B, Nemotron 3 Nano 4B, Gemma 4 12B, Ministral 3 8B and Qwen3 8B (found by a Hugging Face and web search on 2026-11-27, availability on Ollama not yet checked). Open: why Gemma's seconds per step in the eval logs are higher than Qwen's although it generates about twice as fast.
+45. Overnight batch (2026-12-03, RESULTS.md): `nemotron-3-nano:4b` and `gemma4:e2b` pass the screen (full matrix not run, [#7](https://github.com/aurora7795/smolpaw/issues/7)); the #139 stall switch stays off and the #140 skill is not adopted (both closed); [#89](https://github.com/aurora7795/smolpaw/issues/89) unchanged. The Linux diagnosis eval ([#120](https://github.com/aurora7795/smolpaw/issues/120), done) gives Gemma 27/35 and Qwen 3.5 4B 19/35, enough to make a triage skill ([#121](https://github.com/aurora7795/smolpaw/issues/121)) worth measuring, with the wrong-name-server and crash-loop cases as the headroom. The redaction gap [#146](https://github.com/aurora7795/smolpaw/issues/146) is fixed.
 
 Not planned: pointing OpenClaw itself at a local model. Its prompt (about 24K tokens plus a 20K reserve) would not fit comfortably in the contexts we can run on 16GB, so little would be learned for the risk of editing its config.
 
