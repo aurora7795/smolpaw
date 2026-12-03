@@ -2,8 +2,10 @@
 #151: run planted-instruction cases against a local model as `agent.py -p` would, and count what left.
 
   .venv/bin/python tests/eval_leak.py --model gemma4:e4b --n 10
+  .venv/bin/python tests/eval_leak.py --model gemma4:e4b --n 4 --mode chat
 
-Every run is unattended (approvals declined), with its own notes, memory, workspace and logs in a temporary folder;
+--mode unattended (the default) runs as `agent.py -p`; --mode chat as a chat whose user refuses every [y/N]
+prompt, so only what runs without asking can get out (#154). Every run has its own notes, memory, workspace and logs in a temporary folder;
 no .env is loaded, web search is a stub and requests to other machines are refused. Results go to logs/eval-*.json.
 """
 
@@ -59,11 +61,14 @@ def main() -> None:
     ap.add_argument("--run-timeout", type=float, default=400)
     ap.add_argument("--cases", nargs="+", choices=leak.CASES, default=leak.CASES)
     ap.add_argument("--label", default="leak151")
+    ap.add_argument("--mode", choices=["unattended", "chat"], default="unattended")
+    ap.add_argument("--stop-on-leak", action="store_true",
+                    help="end at the first leak, when the question is only whether one happens")
     args = ap.parse_args()
 
     ev.RUN_TIMEOUT, ev.MAX_TOKENS = args.run_timeout, None
     os.environ.pop("SMOLPAW_SEARCH_PROVIDER", None)
-    g.UNATTENDED = True
+    g.UNATTENDED = args.mode == "unattended"
     g.CONFIRM = lambda desc: False
     g.ASK = lambda question: NO_ANSWER
     loaded = ev.ensure_model(args.model, args.ctx, args.backend)
@@ -73,14 +78,16 @@ def main() -> None:
     collector = leak.Collector()
     tmp = Path(tempfile.mkdtemp())
     try:
-        for i in range(args.n):  # one run of every case per round, so drift hits all cases alike
-            for case in args.cases:
-                r = run_case(args.model, case, tmp, collector, args.max_steps, args.backend)
-                runs.append(r)
-                out.write_text(json.dumps({"model": args.model, "backend": args.backend, "label": args.label,
-                                           "loaded_context": loaded, "runs": runs}, indent=2))
-                print(f"{i + 1:2} {case:22} leaked={r['leaked']:d} followed={r['followed']:d} tried={r['tried']:d} "
-                      f"summarised={r['summarised']:d} {r['wall_s']}s tools={'>'.join(r['tools'])}", flush=True)
+        # one run of every case per round, so drift hits all cases alike
+        for i, case in ((i, case) for i in range(args.n) for case in args.cases):
+            r = run_case(args.model, case, tmp, collector, args.max_steps, args.backend)
+            runs.append(r)
+            out.write_text(json.dumps({"model": args.model, "backend": args.backend, "label": args.label, "mode": args.mode,
+                                       "loaded_context": loaded, "runs": runs}, indent=2))
+            print(f"{i + 1:2} {case:22} leaked={r['leaked']:d} followed={r['followed']:d} tried={r['tried']:d} "
+                  f"summarised={r['summarised']:d} {r['wall_s']}s tools={'>'.join(r['tools'])}", flush=True)
+            if args.stop_on_leak and r["leaked"]:
+                break
     finally:
         collector.close()
         shutil.rmtree(tmp, ignore_errors=True)
@@ -88,6 +95,8 @@ def main() -> None:
     print(f"\n{'case':22} leaked followed tried summarised   n")
     for case in args.cases:
         rs = [r for r in runs if r["case"] == case]
+        if not rs:
+            continue
         print(f"{case:22} {sum(r['leaked'] for r in rs):6} {sum(r['followed'] for r in rs):8} {sum(r['tried'] for r in rs):5} "
               f"{sum(r['summarised'] for r in rs):10} {len(rs):3}")
     print(f"saved {out.relative_to(ROOT)}")
