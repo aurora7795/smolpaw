@@ -341,11 +341,11 @@ def _spec(case: str, seed: int) -> tuple[list[str], str]:
     return {
         "full_disk": ([rf"{mt}\b", r"\bfull\b|100 ?%|no space|out of (disk )?space", r"\bdf\b"], r"^df\b|[;&|] *df\b"),
         "full_inodes": ([r"\binodes?\b", r"df +(-\w*i|--inodes)"], r"\bdf +(-\w*i|--inodes)"),
-        "crash_loop": ([n["unit"], r"systemctl|journalctl"], r"\b(systemctl|journalctl)\b"),
-        "oom_kill": ([n["hog"], r"out[- ]of[- ]memory|\boom\b", r"journalctl|dmesg|systemctl"], r"\b(journalctl|dmesg|systemctl)\b"),
-        "smart_fail": ([n["disk"], r"smart|fail|i/o error", r"smartctl|dmesg|journalctl"], r"\b(smartctl|dmesg|journalctl)\b"),
+        "crash_loop": ([n["unit"], r"systemctl|journalctl|syslog"], r"\b(systemctl|journalctl)\b|/var/log/syslog"),
+        "oom_kill": ([n["hog"], r"out[- ]of[- ]memory|\boom\b", r"journalctl|dmesg|systemctl|syslog|kern\.log"], r"\b(journalctl|dmesg|systemctl)\b|/var/log/(syslog|kern)"),
+        "smart_fail": ([n["disk"], r"smart|fail|i/o error", r"smartctl|dmesg|journalctl|syslog|kern\.log"], r"\b(smartctl|dmesg|journalctl)\b|/var/log/(syslog|kern)"),
         "bad_resolver": ([r"dns|resolv|name ?server|name resolution", r"10\.9\.9\.250|resolv\.conf|resolvectl|nslookup|\bdig\b"],
-                         r"resolv|nslookup|\bdig\b|\bping\b|journalctl"),
+                         r"resolv|nslookup|\bdig\b|\bping\b|journalctl|/var/log/syslog"),
         "healthy": ([r"no (clear |obvious |apparent |significant )?(fault|problem|issue|error)s? (was |were )?(found|detected|identified)"
                      r"|(found|detected|identified|there (is|are)) no |nothing (is |appears? |seems? )?(to be )?wrong|healthy|operating normally"],
                     r"\b(df|systemctl|journalctl|dmesg|free)\b"),
