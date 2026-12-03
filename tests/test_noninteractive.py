@@ -221,7 +221,36 @@ try:
     check("CLI --json without -p exits non-zero", res.returncode != 0)
     check("CLI --json without -p explains error", "--json requires -p" in res.stderr)
 
-    # 11. Log isolation: real logs/ must not be touched
+    # 11. A real smolagents agent's step log goes to stderr, not stdout (#149)
+    from smolagents import ToolCallingAgent
+    from smolagents.models import ChatMessage, ChatMessageToolCall, ChatMessageToolCallFunction, MessageRole, Model
+
+    class FinalModel(Model):
+        def generate(self, messages, **kwargs):
+            call = ChatMessageToolCall(id="1", type="function", function=ChatMessageToolCallFunction(
+                name="final_answer", arguments={"answer": "real answer"}))
+            return ChatMessage(role=MessageRole.ASSISTANT, content="", tool_calls=[call])
+
+    for json_mode in (False, True):
+        out, err = io.StringIO(), io.StringIO()
+        saved_stdout, sys.stdout = sys.stdout, out  # what the real logger and any print() write to
+        try:
+            real = ToolCallingAgent(tools=[], model=FinalModel())
+            code = agent.run_noninteractive(real, f"m{next(models)}", "hello", json_mode=json_mode,
+                                            out_stream=out, err_stream=err)
+        finally:
+            sys.stdout = saved_stdout
+        label = "--json" if json_mode else "plain"
+        text = out.getvalue()
+        check(f"real agent, {label}: exit 0 and step log on stderr", code == 0 and "New run" in err.getvalue())
+        check(f"real agent, {label}: no step log or [log] line on stdout", "New run" not in text and "[log]" not in text)
+        if json_mode:
+            check("real agent, --json: every stdout line is JSON",
+                  all(json.loads(line) for line in text.splitlines() if line.strip()))
+        else:
+            check("real agent, plain: stdout starts with the answer", text.startswith("real answer\n"))
+
+    # 12. Log isolation: real logs/ must not be touched
     if real_logs.exists():
         after = {(p.name, p.stat().st_size) for p in real_logs.iterdir()}
         check("the test suite wrote no run logs to the real logs/ directory", after == logs_snapshot)

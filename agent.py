@@ -4,6 +4,7 @@ SmolPaw — minimal smolagents CLI harness backed by Ollama (or LM Studio).
 
 import argparse
 import ast
+import contextlib
 import json
 import os
 import re
@@ -448,9 +449,10 @@ def run_noninteractive(agent, model: str, prompt: str, toolset: str = "generic",
         tail_thread = threading.Thread(target=_tail, daemon=True)
         tail_thread.start()
 
-    log_target = err_stream if json_mode else out_stream
     try:
-        response, outcome = run_request(agent, model, toolset, prompt, log_stream=log_target)
+        # smolagents' step log (and any other print) goes to sys.stdout; stdout is for the result only (#149).
+        with contextlib.redirect_stdout(err_stream):
+            response, outcome = run_request(agent, model, toolset, prompt, log_stream=err_stream)
         if not json_mode:
             out_stream.write(f"{response}\n")
             if outcome:
