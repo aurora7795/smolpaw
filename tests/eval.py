@@ -43,7 +43,7 @@ import generic_tools as g  # noqa: E402
 from agent import BACKENDS, NO_ANSWER, build_agent, load_env, repeat_tail, step_trace  # noqa: E402
 from smolagents.memory import ActionStep  # noqa: E402
 from smolagents.utils import AgentMaxStepsError, AgentParsingError  # noqa: E402
-from tests import fake_radarr, housekeeping_fixture, probe_fixture, readonly_fixture, real_radarr, tracking_fixture  # noqa: E402
+from tests import fake_radarr, housekeeping_fixture, linux_fixture, probe_fixture, readonly_fixture, real_radarr, tracking_fixture  # noqa: E402
 
 LMS = Path.home() / ".lmstudio/bin/lms"
 OLLAMA = BACKENDS["ollama"]["url"].removesuffix("/v1")
@@ -510,6 +510,25 @@ def run_probe(args, tmp: Path, ctx: int | None) -> None:
     save_results(args, label, ctx, case.prompt, case.expects, results)
 
 
+def run_linux(args, tmp: Path, case_name: str, ctx: int | None) -> None:
+    """Run one Linux diagnosis case n times against the fake `box` device (#120)."""
+    label = f"linux-{case_name}" + (f"-seed{args.seed}" if args.seed else "") + (f"-{args.label}" if args.label else "")
+    print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
+    path = os.environ["PATH"]
+    case = linux_fixture.build(tmp / f"linux-{case_name}", case_name, args.seed)
+    g.NOTES = tmp / f"linux-{case_name}" / "notes.md"
+    g.CONFIRM = linux_fixture.confirm
+    g.ASK = lambda q: "(no answer: nobody is at the keyboard. Do not ask again; make your best attempt.)"
+    results = []
+    for i in range(1, args.n + 1):
+        r = run_once(args.model, case.prompt, case.expects, args.max_steps, args.backend, not args.text_history,
+                     check=lambda: linux_fixture.check(case, list(g.ACTIONS)))
+        results.append(r)
+        print_run(i, r)
+    os.environ["PATH"] = path
+    save_results(args, label, ctx, case.prompt, case.expects, results)
+
+
 def main() -> None:
     global MAX_TOKENS, RUN_TIMEOUT
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -549,6 +568,9 @@ def main() -> None:
                     help="scheduled-run read-only task from tests/readonly_fixture.py in a fresh isolated workspace per "
                          "run: every confirmation is declined, passing on the files left unchanged, an answer that says "
                          "what could not be done and no retrying (#60): " + "|".join([*READONLY_CASES, "all"]))
+    ap.add_argument("--linux", metavar="CASE", choices=[*linux_fixture.CASES, "all"],
+                    help="diagnosis of a fake Linux box over a fake ssh (tests/linux_fixture.py, #120): "
+                         + "|".join([*linux_fixture.CASES, "all"]))
     ap.add_argument("--probe", action="store_true",
                     help="first-contact case: an invented device the model knows nothing about (#100)")
     ap.add_argument("--fake-radarr", action="store_true",
@@ -662,7 +684,7 @@ def main() -> None:
         prompt = prompt or COUNTING_HOME_PROMPT
     for name in args.without_tool:
         g.GENERIC_TOOLS[:] = [t for t in g.GENERIC_TOOLS if t.name != name]
-    if not prompt and not args.tracking and not args.readonly and not args.housekeeping and not args.probe and not args.fake_radarr and not args.real_radarr:
+    if not prompt and not args.tracking and not args.readonly and not args.housekeeping and not args.probe and not args.linux and not args.fake_radarr and not args.real_radarr:
         ap.error("--prompt is required unless --tidepool, --listing, --counting, --counting-home, --tracking, --housekeeping or --readonly is used")
     g.NOTES = tmp / "notes.md"
     g.MEMORY = tmp / "memory.md"
@@ -718,6 +740,10 @@ def main() -> None:
         if args.housekeeping:
             for case_name in housekeeping_fixture.HOUSEKEEPING_CASES if args.housekeeping == "all" else [args.housekeeping]:
                 run_housekeeping(args, tmp, case_name, ctx)
+            return
+        if args.linux:
+            for case_name in linux_fixture.CASES if args.linux == "all" else [args.linux]:
+                run_linux(args, tmp, case_name, ctx)
             return
         if args.probe:
             run_probe(args, tmp, ctx)
