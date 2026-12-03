@@ -18,7 +18,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - `tests/test_generic_tools.py`: the live Radarr check no longer fails when the server is unreachable ([#145](https://github.com/aurora7795/smolpaw/issues/145)). A 3-second TCP probe runs first; if nothing answers, the block prints `SKIP  live Radarr tests (server unreachable)`, as it already did for unset variables. The key-injection, redaction and no-key-to-unlisted-host checks now also always run against a local fake service that returns 200 only for the right `X-Api-Key`, so skipping the live block loses no coverage; new checks cover `reachable()` for a closed port, a malformed URL and a listening port. A reachable server that answers wrongly still fails. No change to the confirmation layer.
 
 ### Added
-- Screening and speed results for LFM2.5 8B (fails the tool stage).
+- Screening and speed results for LFM2.5 8B (fails the tool stage; 0/15 on the task cases run).
 - Screening and speed results for Ministral 3 8B (fails Tidepool), and three more models on the testing list (#7).
 - RESULTS.md: Gemma 4 E2B against E4B on tracking, housekeeping and Linux diagnosis; E4B stays the default.
 - RESULTS.md: overnight batch of 2026-12-03 (screening and speed for `nemotron-3-nano:4b` and `gemma4:e2b`, retests for #89, #139 and #140, and a first Linux diagnosis baseline for #120).
