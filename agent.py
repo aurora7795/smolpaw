@@ -397,7 +397,7 @@ def run_request(agent, model: str, toolset: str, user_input: str, thread: str | 
 
 def run_noninteractive(agent, model: str, prompt: str, toolset: str = "generic",
                        json_mode: bool = False, out_stream=sys.stdout,
-                       err_stream=sys.stderr) -> int:
+                       err_stream=sys.stderr, allow_web: bool = False) -> int:
     """Run one request non-interactively and exit. Approvals are declined; ask_user gets NO_ANSWER."""
     if toolset != "generic":
         err_stream.write("Error: -p is only supported with generic tools (not radarr).\n")
@@ -414,6 +414,7 @@ def run_noninteractive(agent, model: str, prompt: str, toolset: str = "generic",
     generic_tools.CONFIRM = confirm_decline
     generic_tools.ASK = lambda question: NO_ANSWER
     generic_tools.UNATTENDED = True
+    generic_tools.UNATTENDED_WEB = allow_web
 
     stop_tail = threading.Event()
     tail_thread = None
@@ -480,6 +481,7 @@ def run_noninteractive(agent, model: str, prompt: str, toolset: str = "generic",
     finally:
         generic_tools.CONFIRM, generic_tools.ASK = saved_hooks
         generic_tools.UNATTENDED = False
+        generic_tools.UNATTENDED_WEB = False
         if tail_thread is not None:
             stop_tail.set()
             tail_thread.join(timeout=2.0)
@@ -521,6 +523,8 @@ def main() -> None:
                         help="run once non-interactively with this request and exit")
     parser.add_argument("--json", dest="json_mode", action="store_true",
                         help="with -p: print run log entries as JSON lines to stdout")
+    parser.add_argument("--allow-web", action="store_true",
+                        help="with -p: let the run reach any web address and search, not only services in notes.md")
     parser.add_argument("--backend", choices=sorted(BACKENDS), default="ollama",
                         help="model server: ollama (port 11434, the default) or lmstudio (port 1234)")
     parser.add_argument("--model", default=None,
@@ -540,6 +544,8 @@ def main() -> None:
 
     if args.json_mode and args.prompt is None:
         parser.error("--json requires -p")
+    if args.allow_web and args.prompt is None:
+        parser.error("--allow-web requires -p")
 
     load_env()
     model_status.REPORTER.stream = sys.stderr  # the CLI shows model waits, retries and errors; the eval and web do not
@@ -558,7 +564,8 @@ def main() -> None:
         except Exception as exc:
             sys.stderr.write(f"[Error] {exc}\n")
             sys.exit(1)
-        code = run_noninteractive(agent, args.model, args.prompt, toolset=args.tools, json_mode=args.json_mode)
+        code = run_noninteractive(agent, args.model, args.prompt, toolset=args.tools, json_mode=args.json_mode,
+                                  allow_web=args.allow_web)
         sys.exit(code)
 
     if sys.stdout.isatty():  # keep piped runs and logs clean

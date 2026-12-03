@@ -442,6 +442,7 @@ class Session:
                 return False
             g.CONFIRM, g.ASK = confirm_later, lambda question: NO_ANSWER
             g.UNATTENDED = True
+            g.UNATTENDED_WEB = schedules.allows_web(schedule)
         exc_type = ""
         try:
             with self._lock:
@@ -465,6 +466,7 @@ class Session:
             if schedule:
                 g.CONFIRM, g.ASK = saved_hooks
                 g.UNATTENDED = False
+                g.UNATTENDED_WEB = False
             log_file = g._log_file
             answer = self.answer
             has_error = bool(self.error)
@@ -869,6 +871,7 @@ def _format_schedule(item: dict) -> dict:
         "id": g._redact(str(item.get("id") if item.get("id") is not None else ""))[:200],
         "cron": g._redact(str(item.get("cron") if item.get("cron") is not None else ""))[:200],
         "enabled": bool(item.get("enabled")),
+        "allow_web": item.get("allow_web") is True,
         "next_run": g._redact(str(next_run_raw)) if next_run_raw is not None else None,
         "last_run": g._redact(str(last_run_raw)) if last_run_raw is not None else None,
         "last_status": g._redact(str(last_status_raw if last_status_raw is not None else ""))[:200],
@@ -1129,6 +1132,20 @@ def make_handler(token: str, approvals: Approvals, session: Session | None, info
                     return self._send(400, {"error": "enabled must be a boolean"})
                 try:
                     ok = schedules.set_enabled(sid, enabled)
+                except ValueError:
+                    return self._send(409, {"error": "schedules.json is damaged"})
+                return self._send(200 if ok else 404, {"ok": ok})
+            if path == "/api/schedule_web":
+                if _schedules_error():
+                    return self._send(409, {"error": "schedules.json is damaged"})
+                sid = body.get("id")
+                if not _is_valid_schedule_id(sid):
+                    return self._send(400, {"error": "invalid id"})
+                allow = body.get("allow_web")
+                if type(allow) is not bool:
+                    return self._send(400, {"error": "allow_web must be a boolean"})
+                try:
+                    ok = schedules.set_allow_web(sid, allow)
                 except ValueError:
                     return self._send(409, {"error": "schedules.json is damaged"})
                 return self._send(200 if ok else 404, {"ok": ok})
@@ -1847,6 +1864,7 @@ function renderSchedules() {
     meta.className = "runmeta";
     const statusText = s.enabled ? "on" : "off";
     let metaParts = [s.id, s.cron, statusText];
+    if (s.allow_web) metaParts.push("web access");
     if (s.next_run) metaParts.push("next: " + String(s.next_run).replace("T", " "));
     if (s.last_run) metaParts.push("last: " + String(s.last_run).replace("T", " "));
     if (s.last_status) metaParts.push(s.last_status);
@@ -1889,6 +1907,30 @@ function renderSchedules() {
       }
     };
     row.appendChild(togBtn);
+    const webBtn = document.createElement("button");
+    webBtn.className = "ghost";
+    webBtn.style.padding = "4px 10px";
+    webBtn.style.fontSize = "12px";
+    webBtn.textContent = s.allow_web ? "Block web" : "Allow web";
+    webBtn.title = "Whether runs of this schedule may reach any web address and search. Services in notes.md are always reachable.";
+    webBtn.onclick = async () => {
+      try {
+        const res = await api("/api/schedule_web", {id: s.id, allow_web: !s.allow_web});
+        if (res && res.ok) {
+          $("schedmsg").textContent = "";
+          $("schedmsg").hidden = true;
+          schedulesKey = null;
+          refresh();
+        } else {
+          $("schedmsg").textContent = (res && res.error) || "Could not update schedule";
+          $("schedmsg").hidden = false;
+        }
+      } catch (e) {
+        $("schedmsg").textContent = "Could not update schedule";
+        $("schedmsg").hidden = false;
+      }
+    };
+    row.appendChild(webBtn);
     const editBtn = document.createElement("button");
     editBtn.className = "ghost";
     editBtn.style.padding = "4px 10px";
