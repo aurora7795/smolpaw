@@ -822,7 +822,7 @@ def _preflight_problem(method: str, url: str, body: str) -> str | None:
 @tool
 @_remember
 def http_request(method: str, url: str, body: str = "") -> str:
-    """Make an HTTP request. GET runs immediately; any other method asks the user first. Web pages come back as plain text. API keys for services listed in the notes are added automatically.
+    """Make an HTTP request. GET of a service in the notes runs immediately; other addresses and methods ask the user first. Web pages come back as plain text. API keys for services listed in the notes are added automatically.
 
     Args:
         method: HTTP method such as GET, POST, PUT or DELETE.
