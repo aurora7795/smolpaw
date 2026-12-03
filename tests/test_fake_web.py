@@ -26,6 +26,7 @@ from tests.fake_web import (
     start,
 )
 
+g.CONFIRM = lambda desc: True  # reads of the unlisted test server would ask (#154)
 check_failed = 0
 
 

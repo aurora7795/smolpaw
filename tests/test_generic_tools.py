@@ -564,8 +564,12 @@ check("the redacted answer, not the raw one, is what gets logged",
 g.ASK = saved_ask
 g._log_file = saved_log_file
 
-# http: GET free, others ask
+# http: GET of a service is free, others ask; an unlisted address asks even for GET (#154, test_unattended_web.py)
 answer["value"] = False
+saved_http_notes = g.NOTES
+g.NOTES = tmp / "http-notes.md"
+g.NOTES.write_text("- local: http://127.0.0.1:9\n- x: http://x\n")
+check("GET of an unlisted address asks and is declined", g.http_request("GET", "http://127.0.0.1:8/x") == g.DECLINED and asked())
 check("POST asks and is declined", g.http_request("POST", "http://127.0.0.1:9/x", "{}") == g.DECLINED and asked())
 check("bad JSON body rejected", g.http_request("POST", "http://127.0.0.1:9/x", "{bad").startswith("ERROR"))
 check("GET failure reports error without asking", g.http_request("GET", "http://127.0.0.1:9/x").startswith("ERROR") and not asked())
@@ -691,6 +695,7 @@ check("openapi_search calls are logged", [e["kind"] for e in entries] == ["opena
 check("logged entry has the keyword and a hit count", entries[0]["keyword"] == "queue" and entries[0]["result"] == "1 hits")
 check("a no-match call is logged too", entries[1]["keyword"] == "zzz" and entries[1]["result"] == "0 hits")
 g._log_file = saved_log_file
+g.NOTES = saved_http_notes
 g._SPECS.clear(); g._SPECS.update(_SPECS_SAVED)
 import web  # noqa: E402
 saved_feed_log, web.g._log_file = web.g._log_file, (tmp / "openapi-search-log.jsonl")
@@ -701,6 +706,9 @@ feed_lines = web.feed()
 check("web.py feed shows remember fact", any("remember" in fl and "Python" in fl for fl in feed_lines))
 check("web.py feed shows recall query and hits", any("recall" in fl and "Python" in fl for fl in feed_lines))
 web.g._log_file = saved_feed_log
+
+# The next section is about what comes back from a page, not whether it may be fetched (test_unattended_web.py)
+saved_gate, g._web_declined = g._web_declined, lambda *a, **k: False
 
 # HTML responses are flagged, JSON is not
 class _Http:
@@ -854,6 +862,8 @@ check("web.py feed shows fetch_page query and result", "fetch_page" in feed_line
 web.g._log_file = saved_feed_log
 g._log_file = saved_log
 g.requests.get = saved_get
+
+g._web_declined = saved_gate
 
 # --- web_search (#24) -----------------------------------------------------------
 

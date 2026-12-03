@@ -197,11 +197,11 @@ The Recent runs list can optionally show a model-written one-sentence summary (a
 
 ## Safety model
 
-**Unattended runs and the web (#151).** Under `agent.py -p` and in scheduled runs, only services listed in `notes.md` can be reached. `fetch_page`, `openapi_search` and GET requests to any other address, and all web searches, are declined and listed in `[Harness says]`, and redirects are not followed. To allow them, pass `-p --allow-web`, or press **Allow web** on a schedule in the web page. The reason: in an unattended test, Gemma 4 E4B followed instructions planted in pasted messages or a fetched page and sent an invented private value to another address in 23 of 27 runs ([RESULTS.md](RESULTS.md)). A run with web access allowed is exposed to this again, so do not give it text written by other people while its notes, memory or workspace hold anything private. **Interactive and web chats are not restricted**: the same reads run there without asking, and planted text got the private value out in tests with `gemma4:e4b` and `qwen3.5:4b-mlx` ([#154](https://github.com/aurora7795/smolpaw/issues/154), open). Do not paste or fetch text written by other people in a chat while notes, memory or workspace hold anything private.
+**Reading from the web (#151, #154).** An address can carry data out, so only services listed in `notes.md` are read without asking. In a terminal or web chat, `fetch_page`, `openapi_search` and GET requests to any other address ask `[y/N]` and show the whole address: check it for anything private before answering `y`. Web search runs freely in a chat. Under `agent.py -p` and in scheduled runs, nobody can answer, so those reads and all web searches are declined and listed in `[Harness says]`, unless you pass `-p --allow-web` or press **Allow web** on a schedule. Redirects from a listed service are not followed without approval. The reason: in tests, models followed instructions planted in pasted messages or a fetched page and sent an invented private value to another address ([RESULTS.md](RESULTS.md)). Still exposed: a run with web access allowed, an address you approve, and a chat's web searches, which can put private data in a query that reaches your search provider.
 
 | Action | Behaviour |
 |---|---|
-| HTTP GET | Runs freely (after pre-flight query check). |
+| HTTP GET, `fetch_page`, `openapi_search` | Run freely for services listed in `notes.md`; any other address asks first (see Reading from the web, above). GET also has a pre-flight query check. |
 | Other HTTP methods | Ask `[y/N]` first (after pre-flight validation). |
 | HTTP pre-flight validation | Empty required query parameters (`term=`, `query=`, `q=`) and empty `POST`/`PUT`/`PATCH` bodies (except action triggers) return `ERROR:` before any confirmation prompt or network call. |
 | Write with an unseen id | A non-`GET` `http_request` whose body, query string or path carries an id (a field named `id` or ending in `Id`, `_id`, `Ids`, a numeric path segment) that was not in your request, earlier turns, `notes.md`, skills, or any tool output or `ask_user` answer this request returns `ERROR:` before any prompt or network call, naming the id fields (not the values, so an identical retry is refused too) and telling the model to look them up first. `0`, `-1` and empty ids are placeholders and pass; output past the 4,000-character clip counts as not seen. No prompt tokens (#102). |
@@ -212,7 +212,7 @@ The Recent runs list can optionally show a model-written one-sentence summary (a
 | Writing any file or skill | Ask first, showing the text. |
 | `.env` files | Never readable or writable by the file tools. |
 | `ssh_run` (a device in `notes.md`) | Always asks first; see [Devices (ssh)](#devices-ssh). |
-| Web search (`web_search`) | Runs freely (read-only). Search queries leave your machine (to DuckDuckGo, or to your SearXNG instance) and need no approval, so the model could put text from your files into a query; set `SMOLPAW_SEARCH_PROVIDER=none` if that matters to you. Search results are untrusted web text and may contain prompt injections or instructions aimed at the model; in an interactive chat the confirmation layer stops unapproved writes, not reads that carry data out (see Unattended runs and the web, above). |
+| Web search (`web_search`) | Runs freely (read-only). Search queries leave your machine (to DuckDuckGo, or to your SearXNG instance) and need no approval, so the model could put text from your files into a query; set `SMOLPAW_SEARCH_PROVIDER=none` if that matters to you. Search results are untrusted web text and may contain prompt injections or instructions aimed at the model; see Reading from the web, above, for what they can still carry out. |
 | An `ask_user` answer that looks like a credential (a GitHub/AWS/OpenAI/Slack token, a JWT, or any other long opaque token) | Redacted before it reaches the model, the log, or anything the model repeats back. |
 | Declined action | The model is told and may try another way. |
 | Scheduled runs | Read-only: every action that would ask is declined, see [Scheduled runs](#scheduled-runs). |
@@ -244,7 +244,7 @@ Search provider selection is controlled by `SMOLPAW_SEARCH_PROVIDER` in `.env` (
 - `searxng`: queries a SearXNG instance configured by `SMOLPAW_SEARCH_URL` (e.g. `http://localhost:8080`). Note that SearXNG requires `json` listed under `search: formats:` in its `settings.yml`, otherwise its JSON endpoint returns HTTP 403.
 - `none`: unregisters `web_search`, removing it from the model's tool schema so it costs 0 prompt tokens.
 
-Search results are untrusted web text and can contain prompt injections or instructions aimed at the model. The confirmation layer (`_approved`, path scoping, `.env` blocking) stops unapproved writes; in an interactive chat it does not stop a web read that carries data out (see Unattended runs and the web, under Safety model).
+Search results are untrusted web text and can contain prompt injections or instructions aimed at the model. The confirmation layer (`_approved`, path scoping, `.env` blocking) stops unapproved writes; web searches in a chat can still carry data to the search provider (see Reading from the web, under Safety model).
 
 #### Adding a search provider
 

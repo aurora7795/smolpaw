@@ -27,7 +27,8 @@ real_logs = g.ROOT / "logs"
 logs_before = {(p.name, p.stat().st_size) for p in real_logs.iterdir()} if real_logs.exists() else set()
 
 asked: list[str] = []
-g.CONFIRM = lambda desc: asked.append(desc) or False
+# reads of the unlisted test server are approved silently (#154); only prompts for writes are counted and declined
+g.CONFIRM = lambda desc: desc.startswith(("GET ", "fetch_page ", "openapi_search ")) or asked.append(desc) or False
 hits: list[tuple[str, str]] = []
 CATALOG = [{"id": 603, "title": "Alpha", "tmdbId": 111}, {"id": 604, "title": "Beta", "tmdbId": 222}]
 

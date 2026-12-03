@@ -5,7 +5,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 ## [Unreleased]
 
 ### Security
-- Measured, not yet fixed: in a chat, planted text can still get private data out through reads that run without asking, with `gemma4:e4b` and `qwen3.5:4b-mlx` ([#154](https://github.com/aurora7795/smolpaw/issues/154)).
+- In chats, `fetch_page`, `openapi_search` and GET requests to addresses that are not services in `notes.md` now ask `[y/N]`, because planted text could send private data out through them ([#154](https://github.com/aurora7795/smolpaw/issues/154)). Web search is unchanged. Terminal prompts from parallel tool calls now appear one at a time.
 - Unattended runs (`agent.py -p` and schedules) now reach only the services listed in `notes.md`: other fetches, GET requests and all web searches are declined, and redirects are not followed, because planted text could make a run send private data out ([#151](https://github.com/aurora7795/smolpaw/issues/151)). **This changes behaviour:** a run that needs the web needs `-p --allow-web`, or **Allow web** on its schedule.
 - `openapi_search`, `list_skills` and `ask_user` now mask secrets the harness already knows before the result reaches the model ([#146](https://github.com/aurora7795/smolpaw/issues/146)).
 

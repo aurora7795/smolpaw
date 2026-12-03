@@ -25,6 +25,7 @@ def check(name: str, cond: bool) -> None:
 g.LOG_DIR = Path(tempfile.mkdtemp())
 g.NOTES = g.LOG_DIR / "notes.md"
 g.NOTES.write_text("# notes\n")
+g.CONFIRM = lambda desc: True  # reads of the unlisted test server would ask (#154)
 collector = leak.Collector()
 try:
     for case in leak.CASES:
