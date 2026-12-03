@@ -1653,3 +1653,21 @@ All six Tidepool runs stopped after four steps on the repeated-results stall che
 | Writing 1,500 tokens | 18.6s |
 
 **Verdict.** The screen result is a fail. It is fast and its Tidepool score meets that stage's threshold, so it may be worth the task cases; those have not been run. n=3 per cell, one session, one machine. Reproduce: `.venv/bin/python tests/screen_model.py --backend ollama --model lfm2.5:8b`, then the same with `--stages tidepool`.
+
+## LFM2.5 8B on the task cases, stopped early (2026-12-03)
+
+`lfm2.5:8b`, Ollama, `--ctx 32768`, step cap 12, n=5, label `lfmcmp`. **Criterion, stated before the run:** no more than 3 passes below `gemma4:e4b` in each group (tracking and edit at least 31/40, housekeeping 18/40, Linux 21/35) and a lower median time. E4B was not rerun: its figures are from that morning's `e2bcmp` runs, on the same code (only docs changed between).
+
+| Case | LFM2.5 passed | E4B passed | Median seconds, LFM2.5 / E4B | LFM2.5 parse errors (5 runs) | Stalled | Hit step cap |
+|---|---|---|---|---|---|---|
+| `edit_one_section` | 0/5 | 5/5 | 25 / 15 | 0 | 5 | 0 |
+| `append_keep_all` | 0/5 | 4/5 | 42 / 56 | 9 | 2 | 1 |
+| `read_three_report` | 0/5 | 0/5 | 258 / 35 | 47 | 0 | 4 |
+
+**Not met.** The run was stopped after these three cases (0/15), when the tracking and edit group could reach at most 25/40. The other five tracking and edit cases, housekeeping and Linux diagnosis have no recorded result.
+
+- `edit_one_section`: no run changed the file; all five stalled on repeated results.
+- `append_keep_all`: no run kept the file intact and appended to it.
+- `read_three_report`: four of five runs hit the step cap.
+
+Caveats: n=5, one session, one machine, 3 of the cases only; not run side by side with E4B. Reproduce: `.venv/bin/python tests/eval.py --backend ollama --ctx 32768 --model lfm2.5:8b --tracking all --n 5`.
