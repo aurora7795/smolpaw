@@ -12,6 +12,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - The default `--backend` is now Ollama (was LM Studio) in `agent.py`, `web.py`, `tests/eval.py`, `tests/screen_model.py` and the prefill and prefix-cache scripts; LM Studio is still selectable. The LM Studio copies of Qwen 3.5 9B, Gemma 4 E4B, Llama 3.1 8B and Bonsai 9B were deleted to free disk, so the three LM Studio run scripts are marked historical.
 
 ### Fixed
+- A proxy in the environment (`HTTP_PROXY`, `ALL_PROXY`) no longer captures SmolPaw's own calls to a model server on this machine; other requests and commands keep the proxy settings ([#152](https://github.com/aurora7795/smolpaw/issues/152)).
 - `agent.py -p`: smolagents' step log and the `[log]` line now go to stderr, so stdout holds only the answer and `[Harness says]`, or only JSON lines with `--json` ([#149](https://github.com/aurora7795/smolpaw/issues/149)).
 - `web_search`: the ddgs provider retries an empty result once, and searches that find nothing no longer count against the 3-per-request cap (at most 3 are given back). A flaky backend used up a weather question's whole allowance on empty results. The `STOPPED EARLY` message now also says the request was not completed.
 - `tests/screen_model.py`: the `loads` stage counts a `final_answer` call as a reply, so a model that finishes through the tool is no longer failed for an empty `content` ([#126](https://github.com/aurora7795/smolpaw/issues/126)).

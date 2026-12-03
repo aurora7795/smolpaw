@@ -10,10 +10,13 @@ harness and the tests print nothing extra.
 """
 
 import contextlib
+import ipaddress
 import os
 import sys
 import threading
 import time
+import urllib.request
+from urllib.parse import urlparse
 
 import openai
 
@@ -24,6 +27,24 @@ SLOW_REPLY = 10.0  # a reply slower than this is noted when it arrives
 
 class ModelCallError(RuntimeError):
     """A model call that failed for good; the message says what happened and what to check."""
+
+
+def is_loopback(url: str) -> bool:
+    """Whether `url` points at this machine."""
+    host = urlparse(url).hostname or ""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def urlopen(req: urllib.request.Request, timeout: float):
+    """urllib's urlopen, skipping any proxy for a server on this machine (#152)."""
+    if is_loopback(req.full_url):
+        return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout)
 
 
 def fmt_elapsed(seconds: float) -> str:
