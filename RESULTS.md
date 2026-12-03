@@ -1630,3 +1630,26 @@ All six Tidepool runs stopped after four steps on the repeated-results stall che
 | Writing 1,498 tokens | 82s |
 
 **Verdict.** Not a candidate: it fails the screen, and it is slower than `gemma4:e4b` on every speed figure except warm first call. n=3 per Tidepool cell, one session, one machine. Reproduce: `.venv/bin/python tests/screen_model.py --backend ollama --model ministral-3:8b`.
+
+## Screening LFM2.5 8B (2026-12-03)
+
+`lfm2.5:8b` (LFM2.5-8B-A1B, Q4_K_M, 5.2 GB download), Ollama, 32K context, the #126 screen, then `tests/speed.py`.
+
+| Stage | LFM2.5 8B |
+|---|---|
+| loads (prompt tokens with 3 tools) | pass, 215 |
+| tools, correct of 9 | **6 (fail; 7 passes)**, no invented or malformed calls |
+| Tidepool `easy` / `hint` (run after the fail, outside the screen's rules) | 2/3, 2/3 |
+
+- All three tool failures were the `final_answer` task (0/3). In three further direct calls it gave the correct sentence as plain text each time, with no tool call.
+- Tidepool was run afterwards with `--stages tidepool`, a decision made after seeing the failure. Four of six runs passed in 3 or 4 steps, 10 to 15s each. One `easy` run stalled on repeated results; one `hint` run took 13 steps with 10 parse errors.
+
+| Speed | Value |
+|---|---|
+| Load | 0.8s |
+| First call, cold / warm | 2.46s / 0.04s |
+| Decode, small / largest prompt | 80.8 / 73.2 tok/s |
+| Prefill, largest prompt | 865 tok/s |
+| Writing 1,500 tokens | 18.6s |
+
+**Verdict.** The screen result is a fail. It is fast and its Tidepool score meets that stage's threshold, so it may be worth the task cases; those have not been run. n=3 per cell, one session, one machine. Reproduce: `.venv/bin/python tests/screen_model.py --backend ollama --model lfm2.5:8b`, then the same with `--stages tidepool`.
