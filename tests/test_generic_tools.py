@@ -2574,7 +2574,7 @@ good_schedules = [{
 sched_test_file.write_text(json.dumps(good_schedules), encoding="utf-8")
 r_good = http.get(f"{sched_base}/api/schedules", headers=hdr, timeout=5)
 check("api/schedules returns valid list of schedules with 200",
-      r_good.status_code == 200 and r_good.json() == {"schedules": good_schedules, "error": ""})
+      r_good.status_code == 200 and r_good.json() == {"schedules": [{**good_schedules[0], "allow_web": False}], "error": ""})
 
 # 4. fields coerced and missing keys tolerated
 coerced_input = [{
@@ -2844,9 +2844,25 @@ check("web page labels the toggle Disable or Enable from the current state",
 check("web page has a fallback and a network-failure message for each write operation",
       page_html.count('"Could not add schedule"') == 2
       and page_html.count('"Could not delete schedule"') == 2
-      and page_html.count('"Could not update schedule"') == 4)
+      and page_html.count('"Could not update schedule"') == 6)
 check("web page clears the message after each successful write",
-      page_html.count('$("schedmsg").hidden = true;') == 4)
+      page_html.count('$("schedmsg").hidden = true;') == 5)
+# the web-access toggle (#151): token, strict boolean, and the stored value
+sched_test_file.write_text(json.dumps(good_schedules), encoding="utf-8")
+
+
+def set_web(value, headers=hdr, sid="s1"):
+    return http.post(f"{sched_base}/api/schedule_web", headers=headers, json={"id": sid, "allow_web": value}, timeout=5)
+
+
+check("api/schedule_web refuses a missing token", set_web(True, headers={}).status_code == 403)
+check("api/schedule_web refuses anything but a boolean",
+      set_web("true").status_code == 400 and set_web(1).status_code == 400
+      and "allow_web" not in json.loads(sched_test_file.read_text())[0])
+check("api/schedule_web turns web access on and off",
+      set_web(True).status_code == 200 and json.loads(sched_test_file.read_text())[0]["allow_web"] is True
+      and set_web(False).status_code == 200 and json.loads(sched_test_file.read_text())[0]["allow_web"] is False)
+check("api/schedule_web reports an unknown id", set_web(True, sid="nope").status_code == 404)
 check("web page contains each failure message for write operations",
       'textContent = (res && res.error) || "Could not add schedule"' in page_html
       and 'textContent = (res && res.error) || "Could not update schedule"' in page_html

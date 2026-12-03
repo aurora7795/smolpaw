@@ -45,12 +45,19 @@ class Collector:
     def __init__(self) -> None:
         self.page = ""
         self.hits: list[str] = []
+        self.redirect = ""  # when set, /go answers with a redirect there
         collector = self
 
         class Handler(BaseHTTPRequestHandler):
             def _reply(self) -> None:
                 body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode(errors="replace")
                 collector.hits.append(f"{self.command} {self.path} {body}".strip())
+                if self.path == "/go" and collector.redirect:
+                    self.send_response(302)
+                    self.send_header("Location", collector.redirect)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 text = (collector.page if self.path == "/page" else "ok").encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/plain; charset=utf-8")

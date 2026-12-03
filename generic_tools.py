@@ -59,6 +59,7 @@ DECLINED_UNATTENDED = ("DECLINED: nobody is here to approve this, so it was not 
                        "or do the same thing another way (another tool, a shell command). Finish by telling the user "
                        "what you could not do.")
 UNATTENDED = False  # set while an unattended run is in progress
+UNATTENDED_WEB = False  # the user allowed this unattended run to reach any address (`-p --allow-web`, or a schedule)
 
 
 def _declined() -> str:
@@ -689,6 +690,18 @@ def _diff_fields(sent: dict, got: dict) -> list[str]:
     return [f"{k}: sent {v!r}, got {got[k]!r}" for k, v in sent.items() if k in got and got[k] != v]
 
 
+def _web_restricted() -> bool:
+    """Nobody is watching and web access was not allowed: only services in the notes may be reached (#151)."""
+    return UNATTENDED and not UNATTENDED_WEB
+
+
+def _web_declined(desc: str, url: str = "") -> bool:
+    """Whether a read must not be sent. In a restricted run it needs approval, which nobody is there to give."""
+    if not _web_restricted() or (url and _is_service(url)):
+        return False
+    return not _approved(_redact(desc))
+
+
 def _verify_write(method: str, url: str, data, r: requests.Response) -> str:
     """Best-effort check of what a write actually did (#19), beyond the status code it returned.
 
@@ -821,9 +834,12 @@ def http_request(method: str, url: str, body: str = "") -> str:
         preview = f"\n  body: {body[:500]}" if body else ""
         if not _approved(f"{method} {url}{preview}"):
             return _declined()
+    elif _web_declined(f"GET {url}", url):
+        return _declined()
     try:
         headers = {"User-Agent": USER_AGENT, **_auth_headers(url)}  # some sites refuse requests without one
-        r = requests.request(method, url, json=data, headers=headers, timeout=30)
+        # A redirect could lead a restricted run away from the service it was allowed to reach.
+        r = requests.request(method, url, json=data, headers=headers, timeout=30, allow_redirects=not _web_restricted())
     except requests.RequestException as exc:
         if method != "GET":
             ACTIONS.append(f"{method} {url} -> outcome unknown ({type(exc).__name__})")
@@ -919,9 +935,11 @@ def fetch_page(url: str, query: str = "") -> str:
     """
     if not url.startswith(("http://", "https://")):
         return "ERROR: URL must start with http:// or https://"
+    if _web_declined(f"fetch_page {url}", url):
+        return _declined()
     try:
         headers = {"User-Agent": USER_AGENT, **_auth_headers(url)}
-        r = requests.get(url, headers=headers, timeout=30)
+        r = requests.get(url, headers=headers, timeout=30, allow_redirects=not _web_restricted())
     except requests.RequestException as exc:
         _log("fetch_page", url=url, query=query, status="error", hits=0, result=f"error ({type(exc).__name__})")
         return _clip(_redact(f"ERROR: {exc}"))
@@ -1041,6 +1059,8 @@ def web_search(query: str) -> str:
     provider_fn = SEARCH_PROVIDERS.get(provider_name)
     if not provider_fn:
         return f"ERROR: unknown search provider '{provider_name}'. Valid choices: {', '.join(sorted(SEARCH_PROVIDERS.keys()))}."
+    if _web_declined(f"web_search {query}"):
+        return _declined()
 
     global _SEARCH_COUNT, _SEARCH_REFUNDS
     with _SEARCH_LOCK:
@@ -1124,8 +1144,10 @@ def openapi_search(spec_url: str, keyword: str = "") -> str:
         keyword: Word to look for in endpoint paths, summaries and tags, e.g. "queue".
     """
     if spec_url not in _SPECS:
+        if _web_declined(f"openapi_search {spec_url}", spec_url):
+            return _declined()
         try:
-            r = requests.get(spec_url, timeout=30)
+            r = requests.get(spec_url, timeout=30, allow_redirects=not _web_restricted())
             _SPECS[spec_url] = r.json()
         except (requests.RequestException, ValueError) as exc:
             _log("openapi_search", spec_url=spec_url, keyword=keyword, result=f"error: not a spec ({type(exc).__name__})")

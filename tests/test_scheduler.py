@@ -977,5 +977,19 @@ started_during_fresh_summary = sched.tick()
 sess._summarizing.clear()
 check("a stale wait start does not let a schedule start during a fresh summary", started_during_fresh_summary is None)
 
+# A schedule's web setting applies to its own run only (#151)
+for allow in (False, True):
+    reset_schedules()
+    sess, approvals, agent = make()
+    next_model(sess)
+    sc_web = schedules.add("web schedule", "*/5 * * * *", now=T0)
+    schedules.set_allow_web(sc_web["id"], allow)
+    web_seen: list[bool] = []
+    agent.script = lambda a: web_seen.append(g.UNATTENDED_WEB) or "done"
+    sess.start("web schedule", schedule=sc_web["id"])
+    wait_idle(sess)
+    check(f"a schedule with allow_web={allow} runs that way, then it is cleared",
+          web_seen == [allow] and g.UNATTENDED_WEB is False)
+
 print(f"\n{check.failed} failed")
 sys.exit(1 if check.failed else 0)

@@ -321,6 +321,26 @@ def set_enabled(id: str, enabled: bool) -> bool:
         return True
 
 
+def set_allow_web(id: str, allow: bool) -> bool:
+    """Let a schedule's runs reach any web address (#151), or not. Returns True if found, False otherwise."""
+    with _LOCK:
+        schedules = load()
+        for s in schedules:
+            if s.get("id") == id:
+                s["allow_web"] = bool(allow)
+                _atomic_save(schedules)
+                return True
+        return False
+
+
+def allows_web(id: str) -> bool:
+    """Whether the user turned web access on for this schedule; anything unclear means no."""
+    try:
+        return any(s.get("id") == id and s.get("allow_web") is True for s in load())
+    except ValueError:
+        return False
+
+
 def due(now: datetime) -> list[dict]:
     """Return enabled schedules whose next_run <= now."""
     with _LOCK:
