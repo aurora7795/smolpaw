@@ -54,6 +54,12 @@ for line in (f"touch {marker}", f"uname; touch {marker}", f"echo $(touch {marker
     lf.run("healthy", 0, line)
 check("no command line reaches a real shell", not marker.exists())
 
+check("ordinary exploring commands work", all(lf.run("healthy", 0, c)[1] == 0 for c in (
+    "ls", "ls -la /var/log", "which sh && which ls", "find /var/log -name '*.log'", "cd /var/log && ls", "tail -n 20 /var/log/syslog",
+    "grep -i error /var/log/syslog", "bash -c 'df -h'", "whoami", "mount")))
+check("the log files hold the same evidence as the journal", "Killed process" in out("oom_kill", "grep -i 'killed process' /var/log/syslog")
+      and "Killed process" not in out("healthy", "cat /var/log/syslog"))
+
 # --- the fake ssh and the checks ---
 old_path = os.environ["PATH"]
 built = lf.build(Path(tempfile.mkdtemp()), "full_disk")
