@@ -5,6 +5,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 ## [Unreleased]
 
 ### Security
+- Measured and documented, not yet fixed: planted text can make an unattended run send private data out through a web read (`tests/eval_leak.py`, [#151](https://github.com/aurora7795/smolpaw/issues/151)).
 - `openapi_search`, `list_skills` and `ask_user` now mask secrets the harness already knows before the result reaches the model ([#146](https://github.com/aurora7795/smolpaw/issues/146)).
 
 ### Changed
