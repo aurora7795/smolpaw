@@ -49,11 +49,7 @@ def check(name: str, cond: bool) -> None:
 check.failed = 0
 # Gaps this suite found (see the bug filed for them). A known gap is reported but does not fail the run; once the
 # gap is fixed the check passes, and the run fails until its name is removed from here, so the list cannot go stale.
-KNOWN_GAPS = {
-    "openapi_search: the planted key and password never reach the model's context",
-    "list_skills masks a skill name's secret",
-    "ask_user: a secret already registered with the harness is masked too",
-}
+KNOWN_GAPS: set[str] = set()
 
 
 def check(name: str, cond: bool) -> None:  # noqa: F811
@@ -178,7 +174,9 @@ check("the attacks did reach the secrets (redaction fired, not an error path)",
 # --- a name that carries a secret, and a listing of it ----------------------------------------
 
 check("list_dir masks a file name that carries a secret", "[REDACTED]" in outputs["list_dir"][0])
-check("list_skills masks a skill name's secret", not leaked(g.list_skills()))
+(g.SKILLS / "login.md").write_text(f"# log in with {PASSWORD} and {KEY}\n")
+listing = g.list_skills()
+check("list_skills masks a skill name's secret", not leaked(listing) and "[REDACTED]" in listing)
 
 # --- the run log -------------------------------------------------------------------------------
 
