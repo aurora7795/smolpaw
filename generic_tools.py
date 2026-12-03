@@ -215,9 +215,12 @@ def start_log(model: str, prompt: str, thread: str | None = None, schedule: str 
     return _log_file
 
 
-def log_final(answer: object, input_tokens: int | None = None, output_tokens: int | None = None) -> None:
+def log_final(answer: object, input_tokens: int | None = None, output_tokens: int | None = None,
+              outcome: str | None = None) -> None:
     """Close the run log; token totals (when the caller has them) feed the web page's run summary."""
     extra = {} if input_tokens is None else {"input_tokens": input_tokens, "output_tokens": output_tokens or 0}
+    if outcome:
+        extra["outcome"] = outcome  # finished, step_limit or stalled
     _log("final", answer=str(answer), actions=list(ACTIONS), **extra)
 
 
