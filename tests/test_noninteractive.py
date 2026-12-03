@@ -100,6 +100,7 @@ try:
     check("--json stdout: final entry contains answer and tokens",
           bool(parsed and parsed[-1].get("answer") == "json answer" and parsed[-1].get("input_tokens") == 120))
     check("--json stdout: nothing non-JSON on stdout", valid_json and bool(lines))
+    check("--json final entry says the run finished", bool(parsed and parsed[-1].get("outcome") == "finished"))
     check("--json [log] path line goes to stderr", "[log]" in err.getvalue())
 
     # 3. Exit code 2 on step limit
@@ -120,6 +121,7 @@ try:
     check("step limit with --json exit code is 2", code == 2)
     json_lines = [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
     check("step limit with --json ends with final entry", bool(json_lines and json_lines[-1]["kind"] == "final"))
+    check("step limit final entry says step_limit", bool(json_lines and json_lines[-1].get("outcome") == "step_limit"))
 
     # 4. Exit code 3 on stall stop
     def stall_script(a):
@@ -140,6 +142,7 @@ try:
     check("stall with --json exit code is 3", code == 3)
     json_lines = [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
     check("stall with --json ends with final entry", bool(json_lines and json_lines[-1]["kind"] == "final"))
+    check("stall final entry says stalled", bool(json_lines and json_lines[-1].get("outcome") == "stalled"))
 
     # 5. Exit code 1 on exception
     def boom_script(a):
