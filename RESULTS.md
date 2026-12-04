@@ -1785,3 +1785,16 @@ The description now says "GET of a service or exact address in the notes runs im
 | qwen3.5:4b-mlx | fake Radarr, hard | 2/12 | 3/12 | 0.842 |
 
 The criterion did not fail and no case clearly improved. Added up (not a test stated in advance): 40/64 old, 37/64 new. Gemma leans slightly worse on both cases, within noise; samples this size would not detect a small drop. Every failed Tidepool run, in both arms, ended on the stall rule. No run timed out. An earlier start of the same rerun was stopped before its first result, because the machine was needed, and restarted from the beginning.
+
+## Context-review tidy-up (#157, 2026-12-04)
+
+New arm: native tool history no longer sends `stop: ["Observation:", "Calling tools:"]`; the guidance says that web reads of addresses not in notes.md ask, as changes do; `list_skills` no longer says to check skills before a task. Old arm: `main`. Script: `tests/run_157_gate.sh`, same settings and cases as `tests/run_155_gate.sh`. The criterion was posted on #157 before the run: fail if the new arm is worse on any model and case at one-sided Fisher p<0.1; merging without an improvement is the owner's call.
+
+| Model | Case | Old | New | p (old better) |
+|---|---|---|---|---|
+| gemma4:e4b | Tidepool hint | 17/20 | 17/20 | 0.669 |
+| gemma4:e4b | fake Radarr, hard | 9/12 | 7/12 | 0.333 |
+| qwen3.5:4b-mlx | Tidepool hint | 13/20 | 11/20 | 0.374 |
+| qwen3.5:4b-mlx | fake Radarr, hard | 3/12 | 5/12 | 0.903 |
+
+The criterion did not fail and no case clearly improved. Added up (not a test stated in advance): 42/64 old, 40/64 new. Gemma's new-arm Radarr runs hit the step limit more often (4 against 1); none of its failed Radarr runs, in either arm, had a declined call, and they failed on the posted fields (folder, missing field), as the old arm's did. No run timed out. The three changes were measured together, so the table does not separate them. No run shows that a reply was ever cut by the stop strings.
