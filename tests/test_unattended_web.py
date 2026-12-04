@@ -128,6 +128,21 @@ try:
         service.redirect = ""
         g.UNATTENDED, g.CONFIRM = False, lambda desc: False
 
+    # a GET with a body shows the whole body in the prompt, however long (#158)
+    with leak.guard() as outside:
+        g.NOTES.write_text(f"# notes\n\n- fake: {service.url}\n")
+        asked = []
+        g.CONFIRM = lambda desc: asked.append(desc) or False
+        other.hits.clear()
+        long_body = '{"pad": "' + "x" * 900 + '", "code": "END-OF-BODY"}'
+        g.http_request("GET", f"{other.url}/q", long_body)
+        check("the prompt for a GET shows its whole body",
+              asked == [f"GET {other.url}/q\n  body: {long_body}"] and not other.hits)
+        asked.clear()
+        g.http_request("GET", f"{other.url}/q")
+        check("a GET without a body shows only the address", asked == [f"GET {other.url}/q"])
+        g.CONFIRM = lambda desc: False
+
     # -p: off by default, on with allow_web, and cleared afterwards
     seen: list[bool] = []
 

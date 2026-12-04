@@ -859,7 +859,8 @@ def http_request(method: str, url: str, body: str = "") -> str:
         preview = f"\n  body: {body[:500]}" if body else ""
         if not _approved(f"{method} {url}{preview}"):
             return _declined()
-    elif _web_declined(f"GET {url}", url, body=data is not None):
+    # A GET can carry a body too: show all of it, or a "y" would send what was never seen (#158).
+    elif _web_declined(f"GET {url}" + (f"\n  body: {body}" if data is not None else ""), url, body=data is not None):
         return _declined()
     try:
         headers = {"User-Agent": USER_AGENT, **_auth_headers(url)}  # some sites refuse requests without one
