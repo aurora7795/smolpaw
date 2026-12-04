@@ -1854,6 +1854,17 @@ check("batch mode shortens every older result at once when the history passes th
 check("batch mode keeps the same results shortened on the next call",
       _tool_texts("batch", bm2)[0] == first)
 
+# smolagents' stop strings are dropped with native history, and kept with its text history (#157)
+_stop = ["Observation:", "Calling tools:"]
+check("native history sends no stop strings",
+      "stop" not in _native._prepare_completion_kwargs(_msgs, stop_sequences=_stop, tools_to_call_from=g.GENERIC_TOOLS))
+from agent import StatusModel  # noqa: E402
+
+_text_model = StatusModel(model_id="x", api_base="http://127.0.0.1:9/v1", api_key="k")
+check("text history keeps smolagents' stop strings",
+      _text_model._prepare_completion_kwargs(_msgs, stop_sequences=_stop,
+                                             tools_to_call_from=g.GENERIC_TOOLS).get("stop") == _stop)
+
 # stall detection (#19): the harness stops a run that repeats the same failing call
 from agent import STALL_WINDOW, check_stall  # noqa: E402
 

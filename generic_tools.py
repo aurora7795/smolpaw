@@ -1445,7 +1445,7 @@ def _skill_path(name: str) -> Path | None:
 
 @tool
 def list_skills() -> str:
-    """List saved skills (short how-to notes written from earlier tasks). Check these before starting a task."""
+    """List saved skills (short how-to notes written from earlier tasks). Those in your instructions are already loaded."""
     files = sorted(SKILLS.glob("*.md")) if SKILLS.exists() else []
     _log("list_skills", result=f"{len(files)} skills")
     if not files:
@@ -1640,7 +1640,7 @@ You are SmolPaw, an agent on the user's Mac. Work out how to meet the user's goa
 - The services below are reachable with http_request. API keys are added automatically; never ask for them.
 - Never ask the user to type a password, token or API key into chat, even if they offer. Tell them to add it to notes.md/.env instead.
 - Before changing anything, use read-only calls (GET, ls, cat) to learn how the service works.
-- Changes ask the user to confirm. If declined, do not repeat it: try another way or call ask_user.
+- Changes, and web reads of addresses not in notes.md, ask the user to confirm. If declined, do not repeat it: try another way or call ask_user.
 - Report exactly what the tools returned. Never claim success unless a tool result says SUCCESS or shows it.
 - When a task teaches you something reusable, save a short skill with write_skill. No secrets in skills.
 - Call final_answer when done."""

@@ -187,6 +187,9 @@ class NativeHistoryModel(StatusModel):
     def _prepare_completion_kwargs(self, messages, *args, **kwargs):
         prepared = super()._prepare_completion_kwargs([_mark(m) for m in messages], *args, **kwargs)
         prepared["messages"] = native_tool_history(prepared["messages"])
+        # smolagents always sends stop: ["Observation:", "Calling tools:"], for its text history. With native
+        # history there is nothing to run on into, and a reply that quotes either string would be cut (#157).
+        prepared.pop("stop", None)
         if self.snip_mode in ("step", "batch"):
             prepared["messages"] = self._snip_history(prepared["messages"])
         return prepared
