@@ -70,6 +70,15 @@ try:
     check("a second movie fails the check", ev.radarr_check(url, 14337)[0] is False)
     ev.radarr_reset(url)
     check("reset clears movies and attempts", ev.radarr_check(url, 14337)[1].startswith("added []; 0 POST"))
+    said = lambda body: [(e["propertyName"], e["errorMessage"]) for e in post(body).json()]  # noqa: E731
+    check("an unknown folder is named as Radarr names it (#159)",
+          said({**GOOD, "rootFolderPath": "/movies"}) == [("RootFolderPath", "Root folder '/movies' does not exist")])
+    check("a folder id is an invalid path, on the RootFolderPath field",
+          said({**GOOD, "rootFolderPath": 3}) == [("RootFolderPath", "Invalid Path: '3'")])
+    check("a missing folder names the field",
+          said({k: v for k, v in GOOD.items() if k != "rootFolderPath"})
+          == [("RootFolderPath", "'Root Folder Path' must not be empty.")])
+    ev.radarr_reset(url)
     confirm = ev.radarr_confirm(url)
     check("the scripted approval says yes only to adding a movie",
           confirm(f"POST {url}/api/v3/movie\n  body: {{}}") and not confirm(f"DELETE {url}/api/v3/movie/1")

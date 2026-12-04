@@ -1798,3 +1798,5 @@ New arm: native tool history no longer sends `stop: ["Observation:", "Calling to
 | qwen3.5:4b-mlx | fake Radarr, hard | 3/12 | 5/12 | 0.903 |
 
 The criterion did not fail and no case clearly improved. Added up (not a test stated in advance): 42/64 old, 40/64 new. Gemma's new-arm Radarr runs hit the step limit more often (4 against 1); none of its failed Radarr runs, in either arm, had a declined call, and they failed on the posted fields (folder, missing field), as the old arm's did. No run timed out. The three changes were measured together, so the table does not separate them. No run shows that a reply was ever cut by the stop strings.
+
+Note (#159, 2026-12-04): after the runs above, the fake Radarr's 400 messages changed to name the real field and use Radarr's wording for a bad root folder. Fake Radarr figures above are from the old messages and are not comparable with later runs.
