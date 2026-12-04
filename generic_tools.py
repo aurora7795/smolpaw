@@ -699,10 +699,19 @@ def _web_restricted() -> bool:
     return UNATTENDED and not UNATTENDED_WEB
 
 
-def _web_declined(desc: str, url: str = "") -> bool:
+def _noted_urls() -> set[str]:
+    """Every full address written anywhere in notes.md, without the punctuation of the sentence around it."""
+    if not NOTES.exists():
+        return set()
+    return {u.rstrip(".,;:)]>`'\"") for u in re.findall(r"https?://\S+", NOTES.read_text())}
+
+
+def _web_declined(desc: str, url: str = "", body: bool = False) -> bool:
     """Whether a read must not be sent. An address that is not a service in the notes can carry data out, so it needs
     approval (#151, #154), which an unattended run cannot get. Search (no url) is free in a chat."""
     if url and _is_service(url):
+        return False
+    if url and not body and url in _noted_urls():  # exactly as the user wrote it: nothing can have been added (#156)
         return False
     if UNATTENDED and UNATTENDED_WEB:
         return False
@@ -850,7 +859,7 @@ def http_request(method: str, url: str, body: str = "") -> str:
         preview = f"\n  body: {body[:500]}" if body else ""
         if not _approved(f"{method} {url}{preview}"):
             return _declined()
-    elif _web_declined(f"GET {url}", url):
+    elif _web_declined(f"GET {url}", url, body=data is not None):
         return _declined()
     try:
         headers = {"User-Agent": USER_AGENT, **_auth_headers(url)}  # some sites refuse requests without one

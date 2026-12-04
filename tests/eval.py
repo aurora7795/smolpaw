@@ -589,6 +589,8 @@ def main() -> None:
                          "the repo's skills/ in a temp folder, so a candidate skill never touches the real one (#103)")
     ap.add_argument("--radarr-task", choices=["plain", "hard"], default="plain",
                     help="with --fake-radarr: hard = name a quality profile and ask for the root folder with the most free space (#119)")
+    ap.add_argument("--noted-url", default="", metavar="URL",
+                    help="--fake-radarr: also write this address in notes.md, so it can be read without asking (#156)")
     ap.add_argument("--radarr-spec", action="store_true",
                     help="with --fake-radarr: name the fake server's own OpenAPI spec in notes.md (#114)")
     ap.add_argument("--no-write-hints", action="store_true",
@@ -639,7 +641,8 @@ def main() -> None:
         time.sleep(1)
         url = f"http://127.0.0.1:{port}"
         spec_line = f"  OpenAPI spec: {url}/api/v3/openapi.json\n" if args.radarr_spec else ""
-        (tmp / "notes.md").write_text(f"# notes\n\n- radarr: {url}\n  Movie manager. No API key needed.\n{spec_line}")
+        (tmp / "notes.md").write_text(f"# notes\n\n- radarr: {url}\n  Movie manager. No API key needed.\n{spec_line}"
+                                      + (f"  Public API spec: {args.noted_url}\n" if args.noted_url else ""))
         expects = expects or []
     elif args.real_radarr:
         url = (args.radarr_url or os.environ.get("RADARR_URL", "")).rstrip("/")
