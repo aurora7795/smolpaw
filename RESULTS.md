@@ -1753,7 +1753,7 @@ Read top to bottom, what SmolPaw did not write or what is wrong:
 
 - `stop: ["Observation:", "Calling tools:"]` is sent with every call, set by smolagents. A reply containing either string may be cut there.
 - `New task:` before the request and the `final_answer` description ("to the given problem") are smolagents' text.
-- `http_request` still says "GET runs immediately", which is no longer true for unlisted addresses (#155, not merged).
+- `http_request` still says "GET runs immediately", which is no longer true for unlisted addresses (#155, not merged at the time of this review; merged 2026-12-04).
 - The guidance says changes ask the user to confirm and does not say that some reads now do.
 - The guidance says skills are already loaded, while `list_skills` says to check skills before starting a task.
 - The api-discovery skill names a spec address that now needs approval (#156).
