@@ -21,6 +21,11 @@ The tmdbIds are meant to be the real TMDB ids of these films but were not checke
 needs them to be consistent. A POST is refused with 400 (Radarr's list of property errors) when the tmdbId is not in
 the catalogue or does not belong to the title, when the profile is not one of the three, when the folder is not the
 root folder, or when a field is missing.
+
+Each error names the field as Radarr does and, for the root folder, uses Radarr's wording (#159, read from its develop
+source 2026-12-04, not checked against a running Radarr): a value that is not an absolute path is "Invalid Path: '3'",
+an unknown absolute path "Root folder '/x' does not exist". The casing of propertyName and the "must not be empty" text
+(FluentValidation's default) were not verified; the profile, tmdbId and duplicate texts are the fixture's own.
 """
 
 import json
@@ -109,6 +114,28 @@ def validate(body: object) -> list[str]:
     return problems
 
 
+FIELDS = {"title": ("Title", "Title"), "tmdbId": ("TmdbId", "Tmdb Id"),
+          "qualityProfileId": ("QualityProfileId", "Quality Profile Id"),
+          "rootFolderPath": ("RootFolderPath", "Root Folder Path")}
+
+
+def error_for(problem: str, body: object) -> dict:
+    """One entry of the 400 body for a tag from validate()."""
+    body = body if isinstance(body, dict) else {}
+    kind, _, field = problem.partition(":")
+    if kind == "missing":
+        name, words = FIELDS.get(field, ("", "Body"))
+        return {"propertyName": name, "errorMessage": f"'{words}' must not be empty."}
+    if kind == "folder":
+        value = str(body.get("rootFolderPath"))
+        message = f"Root folder '{value}' does not exist" if value.startswith("/") else f"Invalid Path: '{value}'"
+        return {"propertyName": "RootFolderPath", "errorMessage": message}
+    name, message = {"tmdbId": ("TmdbId", "No film has this tmdbId and title"),
+                     "profile": ("QualityProfileId", "Quality Profile does not exist"),
+                     "duplicate": ("TmdbId", "This movie has already been added")}[kind]
+    return {"propertyName": name, "errorMessage": message}
+
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, status: int, body: object) -> None:
         data = json.dumps(body, indent=2).encode()
@@ -160,7 +187,7 @@ class Handler(BaseHTTPRequestHandler):
                        "status": 400 if problems else 201, "problems": problems}
             ATTEMPTS.append(attempt)
             if problems:
-                self._send(400, [{"propertyName": p, "errorMessage": f"invalid: {p}"} for p in problems])
+                self._send(400, [error_for(p, body) for p in problems])
             else:
                 film = {**body, "id": len(ADDED) + 1}
                 ADDED.append(film)
