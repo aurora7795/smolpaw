@@ -216,7 +216,7 @@ Tracked as GitHub issues:
 
 52. Local model requests go through `HTTP_PROXY` when loopback is not excluded (fixed 2026-12-03, from an outside bug report): [#152](https://github.com/aurora7795/smolpaw/issues/152).
 
-53. The web restriction (#151, #154) also stops the api-discovery skill's public Radarr spec: [#156](https://github.com/aurora7795/smolpaw/issues/156), fixed with the owner's sign-off by reading exact addresses written in notes.md; found on the way, the approval prompt hides a GET's body: [#158](https://github.com/aurora7795/smolpaw/issues/158). The reworded `http_request` description ([#155](https://github.com/aurora7795/smolpaw/issues/155)) is measured but not merged.
+53. The web restriction (#151, #154) also stops the api-discovery skill's public Radarr spec: [#156](https://github.com/aurora7795/smolpaw/issues/156), fixed with the owner's sign-off by reading exact addresses written in notes.md; found on the way and fixed, the approval prompt hid a GET's body: [#158](https://github.com/aurora7795/smolpaw/issues/158). The reworded `http_request` description ([#155](https://github.com/aurora7795/smolpaw/issues/155)) is measured but not merged.
 
 54. Done: a standing context review, with its script and first results ([#129](https://github.com/aurora7795/smolpaw/issues/129)). Follow-ups it found: [#157](https://github.com/aurora7795/smolpaw/issues/157).
 
