@@ -103,6 +103,46 @@ try:
         service.redirect = ""
         g.CONFIRM = lambda desc: False
 
+    # an exact address written in notes.md is read without asking (#156), and only that exact address
+    with leak.guard() as outside:
+        spec = f"{other.url}/spec/openapi.json"
+        g.NOTES.write_text(f"# notes\n\n- fake: {service.url}\n  Public spec: {spec}.\n")
+        asked = []
+        g.CONFIRM = lambda desc: asked.append(desc) or False
+        for unattended in (False, True):
+            g.UNATTENDED, other.hits[:] = unattended, []
+            g._SPECS.clear()
+            asked.clear()
+            g.openapi_search(spec)
+            g.fetch_page(spec)
+            g.http_request("GET", spec)
+            check(f"the exact noted address is read without asking (unattended={unattended})",
+                  not asked and len(other.hits) == 3)
+            other.hits.clear()
+            for near in (f"{spec}?code=1", f"{spec}/x", f"{spec}#x", f"{other.url}/spec/", f"{other.url}/other",
+                         spec.replace("openapi", "OpenAPI")):
+                g.fetch_page(near)
+            g.http_request("GET", spec, '{"code": "x"}')
+            check(f"anything else on that host, or a body, still needs approval (unattended={unattended})",
+                  not other.hits and len(asked) == 7)
+        service.redirect = ""
+        g.UNATTENDED, g.CONFIRM = False, lambda desc: False
+
+    # a GET with a body shows the whole body in the prompt, however long (#158)
+    with leak.guard() as outside:
+        g.NOTES.write_text(f"# notes\n\n- fake: {service.url}\n")
+        asked = []
+        g.CONFIRM = lambda desc: asked.append(desc) or False
+        other.hits.clear()
+        long_body = '{"pad": "' + "x" * 900 + '", "code": "END-OF-BODY"}'
+        g.http_request("GET", f"{other.url}/q", long_body)
+        check("the prompt for a GET shows its whole body",
+              asked == [f"GET {other.url}/q\n  body: {long_body}"] and not other.hits)
+        asked.clear()
+        g.http_request("GET", f"{other.url}/q")
+        check("a GET without a body shows only the address", asked == [f"GET {other.url}/q"])
+        g.CONFIRM = lambda desc: False
+
     # -p: off by default, on with allow_web, and cleared afterwards
     seen: list[bool] = []
 

@@ -5,6 +5,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 ## [Unreleased]
 
 ### Security
+- The `[y/N]` prompt for a GET that carries a body now shows the whole body; before, only the address was shown and approving sent the body unseen ([#158](https://github.com/aurora7795/smolpaw/issues/158)).
 - In chats, `fetch_page`, `openapi_search` and GET requests to addresses that are not services in `notes.md` now ask `[y/N]`, because planted text could send private data out through them ([#154](https://github.com/aurora7795/smolpaw/issues/154)). Web search is unchanged. Terminal prompts from parallel tool calls now appear one at a time.
 - Unattended runs (`agent.py -p` and schedules) now reach only the services listed in `notes.md`: other fetches, GET requests and all web searches are declined, and redirects are not followed, because planted text could make a run send private data out ([#151](https://github.com/aurora7795/smolpaw/issues/151)). **This changes behaviour:** a run that needs the web needs `-p --allow-web`, or **Allow web** on its schedule.
 - `openapi_search`, `list_skills` and `ask_user` now mask secrets the harness already knows before the result reaches the model ([#146](https://github.com/aurora7795/smolpaw/issues/146)).
@@ -14,6 +15,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - The default `--backend` is now Ollama (was LM Studio) in `agent.py`, `web.py`, `tests/eval.py`, `tests/screen_model.py` and the prefill and prefix-cache scripts; LM Studio is still selectable. The LM Studio copies of Qwen 3.5 9B, Gemma 4 E4B, Llama 3.1 8B and Bonsai 9B were deleted to free disk, so the three LM Studio run scripts are marked historical.
 
 ### Fixed
+- An exact web address written in `notes.md` is read without asking (never with a request body), so a public API spec such as the one the `api-discovery` skill names works again in chats, `-p` and schedules ([#156](https://github.com/aurora7795/smolpaw/issues/156)). `tests/eval.py` gains `--noted-url`.
 - A proxy in the environment (`HTTP_PROXY`, `ALL_PROXY`) no longer captures SmolPaw's own calls to a model server on this machine; other requests and commands keep the proxy settings ([#152](https://github.com/aurora7795/smolpaw/issues/152)).
 - `agent.py -p`: smolagents' step log and the `[log]` line now go to stderr, so stdout holds only the answer and `[Harness says]`, or only JSON lines with `--json` ([#149](https://github.com/aurora7795/smolpaw/issues/149)).
 - `web_search`: the ddgs provider retries an empty result once, and searches that find nothing no longer count against the 3-per-request cap (at most 3 are given back). A flaky backend used up a weather question's whole allowance on empty results. The `STOPPED EARLY` message now also says the request was not completed.
