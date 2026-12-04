@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
 OLD=${OLD:?set OLD to a worktree without the change}
 PY=$ROOT/.venv/bin/python
+SPEC=https://raw.githubusercontent.com/Radarr/Radarr/develop/src/Radarr.Api.V3/openapi.json
 ev() { (cd $1 && $PY tests/eval.py --backend ollama --ctx 32768 --max-steps 12 --run-timeout 400 --label $2 "${@:3}") }
 worse() { # model case: exit 0 if the new arm is worse beyond noise
   $PY - "$ROOT" "$OLD" "$1" "$2" <<'PY'
@@ -25,7 +26,7 @@ PY
 }
 for m in gemma4:e4b qwen3.5:4b-mlx; do
   for case in tidepool radarr; do
-    if [[ $case == tidepool ]]; then args=(--tidepool hint --n 10); else args=(--fake-radarr --radarr-task hard --n 12); fi
+    if [[ $case == tidepool ]]; then args=(--tidepool hint --n 20); else args=(--fake-radarr --radarr-task hard --n 12 --noted-url $SPEC); fi
     ev $OLD g155-$case-old --model $m $args
     ev $ROOT g155-$case-new --model $m $args
     if worse $m $case; then echo "STOP: criterion failed"; exit 1; fi
