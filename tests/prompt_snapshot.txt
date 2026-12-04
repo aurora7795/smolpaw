@@ -149,7 +149,7 @@ hello
 ===== tool: http_request =====
 {
   "function": {
-    "description": "Make an HTTP request. GET runs immediately; any other method asks the user first. Web pages come back as plain text. API keys for services listed in the notes are added automatically.",
+    "description": "Make an HTTP request. GET of a service or exact address in the notes runs immediately; others, and other methods, ask the user first. Web pages come back as plain text. API keys for services listed in the notes are added automatically.",
     "name": "http_request",
     "parameters": {
       "properties": {

@@ -15,6 +15,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - The default `--backend` is now Ollama (was LM Studio) in `agent.py`, `web.py`, `tests/eval.py`, `tests/screen_model.py` and the prefill and prefix-cache scripts; LM Studio is still selectable. The LM Studio copies of Qwen 3.5 9B, Gemma 4 E4B, Llama 3.1 8B and Bonsai 9B were deleted to free disk, so the three LM Studio run scripts are marked historical.
 
 ### Fixed
+- The `http_request` tool description no longer says every GET runs immediately: it says a GET of a service or exact address in the notes does, and others ask first ([#155](https://github.com/aurora7795/smolpaw/issues/155)). Measured before merging: no case worse beyond noise, none clearly better (RESULTS.md).
 - An exact web address written in `notes.md` is read without asking (never with a request body), so a public API spec such as the one the `api-discovery` skill names works again in chats, `-p` and schedules ([#156](https://github.com/aurora7795/smolpaw/issues/156)). `tests/eval.py` gains `--noted-url`.
 - A proxy in the environment (`HTTP_PROXY`, `ALL_PROXY`) no longer captures SmolPaw's own calls to a model server on this machine; other requests and commands keep the proxy settings ([#152](https://github.com/aurora7795/smolpaw/issues/152)).
 - `agent.py -p`: smolagents' step log and the `[log]` line now go to stderr, so stdout holds only the answer and `[Harness says]`, or only JSON lines with `--json` ([#149](https://github.com/aurora7795/smolpaw/issues/149)).
