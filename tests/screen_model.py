@@ -14,6 +14,10 @@ Thresholds are fixed here, before any model was screened:
 
   .venv/bin/python tests/screen_model.py --backend ollama --model <id> [--ctx 32768] [--stages loads,tools]
 
+Once the model has loaded, a speed estimate is printed and saved (it never passes or fails the screen), using
+tests/speed.py's timing: load time, seconds to the first token of SmolPaw's real first call with a fresh prompt, and
+decode tok/s over 256 tokens. One sample each, so rough: run tests/speed.py for medians and the context sweep.
+
 Read-only. It unloads whatever is loaded first (only one model fits on 16GB). Logs go to logs/screen-*.json.
 """
 
@@ -30,6 +34,7 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from tests import eval as ev  # noqa: E402  (model loading and the backend table)
+from tests import speed  # noqa: E402
 
 ROOT = Path(__file__).parent.parent
 TOOLS_MIN_PASS = 7  # of 9
@@ -109,12 +114,42 @@ def reply_text(message: dict) -> str:
 
 
 def stage_loads(args) -> tuple[bool, str, dict]:
+    t0 = time.time()
     ctx = ev.ensure_model(args.model, args.ctx, args.backend)
+    load_s = round(max(time.time() - t0 - 3, 0), 1)  # ensure_model sleeps 3s after unloading
     reply = chat(args.backend, args.model, "Reply with one short sentence about cats.")
     text = reply_text(reply["choices"][0]["message"])
     toks = reply.get("usage", {}).get("prompt_tokens")
     ok = not looks_like_junk(text)
-    return ok, f"context {ctx}, {toks} prompt tokens with 3 tools, reply: {text.strip()[:80]!r}", {"context": ctx, "prompt_tokens": toks, "reply": text}
+    return ok, f"context {ctx}, {toks} prompt tokens with 3 tools, reply: {text.strip()[:80]!r}", {"context": ctx, "load_s": load_s, "prompt_tokens": toks, "reply": text}
+
+
+def estimate_speed(args, load_s: float) -> dict:
+    """One-sample load, first-token and decode figures. A failure here is recorded, never a failed screen."""
+    out: dict = {"load_s": load_s}
+    url = ev.BACKENDS[args.backend]["url"] + "/chat/completions"
+    try:
+        first = speed.stream_request(url, speed.with_fresh_start(
+            speed.first_call_body(args.model, args.backend), str(time.time())))
+        write = speed.stream_request(url, {"model": args.model, "max_tokens": speed.SWEEP_OUT, "messages": [
+            {"role": "user", "content": "Write a long story about a cat who learns to cook."}]})
+        out.update(first_cold_s=first.get("ttft_s"), first_prompt_tokens=first.get("prompt_tokens"),
+                   decode_tok_s=write.get("decode_tok_s"))
+        errors = [r["error"] for r in (first, write) if "error" in r]
+        if errors:
+            out["error"] = errors[0]
+    except Exception as e:
+        out["error"] = f"{type(e).__name__}: {str(e)[:200]}"
+    return out
+
+
+def speed_line(s: dict) -> str:
+    """The estimate as one line, each figure with its tests/speed.py verdict."""
+    parts = [f"{label} {'n/a' if s.get(key) is None else s[key]}{unit if s.get(key) is not None else ''} "
+             f"({speed.verdict(key, s.get(key))})"
+             for key, label, unit in (("load_s", "load", "s"), ("first_cold_s", "first token", "s"),
+                                      ("decode_tok_s", "decode", " tok/s"))]
+    return f"SPEED estimate, 1 sample: {', '.join(parts)}" + (f"; error: {s['error']}" if s.get("error") else "")
 
 
 def stage_tools(args) -> tuple[bool, str, dict]:
@@ -174,6 +209,9 @@ def main() -> None:
         if not ok:
             survived = False
             break
+        if name == "loads":
+            log["speed"] = estimate_speed(args, data["load_s"])
+            print(speed_line(log["speed"]))
     print("survives the screen: run the full matrix (stage 4)" if survived else "stopped at the first failure")
     out = ROOT / "logs" / f"screen-{datetime.now():%Y%m%d-%H%M%S}-{args.backend}-{ev.safe_name(args.model)}.json"
     out.parent.mkdir(exist_ok=True)

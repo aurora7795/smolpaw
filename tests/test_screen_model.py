@@ -75,5 +75,17 @@ sm.chat = stub(False)
 ok, detail, data = sm.stage_tools(Namespace(backend="lmstudio", model="m"))
 check("tools stage: a model that invents tools fails", not ok and any("invented" in p for p in data["problems"]))
 
+args = Namespace(backend="ollama", model="m")
+sm.speed.first_call_body = lambda model, backend: {"model": model, "messages": [{"role": "system", "content": "s"}]}
+sm.speed.stream_request = lambda url, body: {"ttft_s": 4.0, "prompt_tokens": 900, "decode_tok_s": 8.0}
+est = sm.estimate_speed(args, 12.5)
+check("speed: load, first token and decode are captured",
+      (est["load_s"], est["first_cold_s"], est["decode_tok_s"]) == (12.5, 4.0, 8.0) and "error" not in est)
+line = sm.speed_line(est)
+check("speed: the line carries the figures and verdicts", "12.5s (good)" in line and "8.0 tok/s (slow)" in line)
+sm.speed.stream_request = lambda url, body: {"error": "500: boom"}
+est = sm.estimate_speed(args, 1.0)
+check("speed: a failed request is recorded, not raised", est["error"] == "500: boom" and "decode n/a (n/a)" in sm.speed_line(est))
+
 print(f"{failures} failed")
 sys.exit(1 if failures else 0)
