@@ -1885,3 +1885,11 @@ Hard fake Radarr, the settings of the #159 baseline: `tests/eval.py --backend ol
 
 **Not met: it failed the screen at the tool stage with 3/9 (7 needed)**, so Tidepool and the Radarr test were not run. It loaded and replied normally. The 3 passes were all on the task that needs no tool; it passed 0/3 on reading a file and 0/3 on `final_answer`. Hand probes afterwards (not scripted, so not a measurement) showed it sometimes calling `read_file` with no arguments, and answering in text instead of calling `final_answer`. Whether the empty arguments come from the model or from Ollama's parser was not established.
 
+## Ornith 9B fails the tool-call screen (2026-12-05)
+
+`ornith:9b`, Ollama 0.40.21 (Q4_K_M, 5.6 GB): `tests/screen_model.py --backend ollama --model ornith:9b --ctx 32768`.
+
+**Criterion, stated before the run:** pass the screen, then at least 27/40 on the hard fake Radarr to count as a challenger to `gemma4:e4b`.
+
+**Not met: it failed the screen at the tool stage with 6/9 (7 needed)**, so Tidepool and the Radarr test were not run. It read the file 3/3 and handled the no-tool task 3/3, but passed 0/3 on `final_answer`. One screen of 3 runs per task; how it would do on the later stages is not known.
+
