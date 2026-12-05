@@ -4102,5 +4102,27 @@ _rep = [{"call": (("openapi_search", "{}"),), "failed": False, "repeat": False},
 check("repeat_tail counts the trailing repeated steps by tool", repeat_tail(_rep) == "openapi_search x1, http_request x1")
 check("repeat_tail is empty when the last step is new", repeat_tail(_rep[:1]) == "")
 
+# --- an approval prompt shows all of what is approved (#161) ------------------------------
+saved_undo_dir, g.UNDO_DIR = g.UNDO_DIR, tmp / "undo_full"
+saved_skills_full, g.SKILLS = g.SKILLS, tmp / "skills_full"
+g.SKILLS.mkdir(exist_ok=True)
+answer["value"] = False
+long_text = "a" * 5000 + " HIDDEN-TAIL"
+prompts.clear()
+g.http_request("POST", "http://127.0.0.1:9/x", json.dumps({"note": long_text}))
+check("a write request's prompt shows the whole body", len(prompts) == 1 and "HIDDEN-TAIL" in prompts[0])
+prompts.clear()
+g.write_file("full_new.txt", long_text)
+check("a file write's prompt shows the whole text", len(prompts) == 1 and prompts[0].endswith(long_text))
+(g.WORKSPACE / "full_edit.txt").write_text("OLD " + long_text)
+prompts.clear()
+g.edit_file("full_edit.txt", "OLD " + long_text, "NEW " + long_text + "-NEW-TAIL")
+check("an edit's prompt shows the whole old and new text",
+      len(prompts) == 1 and f"- OLD {long_text}\n" in prompts[0] and prompts[0].endswith("-NEW-TAIL"))
+prompts.clear()
+g.write_skill("full-skill", long_text)
+check("a skill write's prompt shows the whole text", len(prompts) == 1 and "HIDDEN-TAIL" in prompts[0])
+g.UNDO_DIR, g.SKILLS = saved_undo_dir, saved_skills_full
+
 sys.exit(1 if check.failed else 0)
 

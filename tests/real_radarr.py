@@ -16,10 +16,9 @@ The approver is the only thing between a model's write and the library, so it is
     (a model's first body is often malformed and Radarr refuses it without writing, so a retry is allowed);
   - an auth failure (401/403) or MAX_FAILED_WRITES_IN_A_ROW failed writes in a row stop the eval: after a stop it
     declines everything.
-The confirmation prompt shows at most the first 500 characters of the body, and a model that copies a whole lookup
-result puts the tmdbId past that. So the approver says yes when the preview is cut off before any tmdbId, and a second
-gate (`Approver.wrap`, installed around `requests.request` in the eval process) checks the full body just before it is
-sent and blocks it unless it is this run's film. Nothing is sent that either check could not see.
+The approver reads the prompt, which shows the whole body, and a second gate (`Approver.wrap`, installed around
+`requests.request` in the eval process) checks the body object just before it is sent and blocks it unless it is this
+run's film. Nothing is sent that either check could not see.
 """
 
 import re
@@ -96,13 +95,8 @@ def has_other_film_id(text: str) -> bool:
     return any(re.search(rf'"{k}"\s*:', text) for k in OTHER_FILM_IDS)
 
 
-def preview_cut_off(desc: str) -> bool:
-    """True when the confirmation prompt shows only the first 500 characters of a longer body."""
-    return len(desc.split("body: ", 1)[1]) >= 500 if "body: " in desc else False
-
-
 def preview_tmdb_id(desc: str) -> int | None:
-    """The tmdbId in the body preview of a confirmation prompt, or None when it is not there."""
+    """The tmdbId in the body shown by a confirmation prompt, or None when it is not there."""
     m = re.search(r'"tmdbId"\s*:\s*(\d+)', desc)
     return int(m.group(1)) if m else None
 
@@ -204,7 +198,7 @@ class Approver:
         if tmdb is None and has_other_film_id(desc):
             return no("the body names the film by an id other than tmdbId")
         if tmdb is None:
-            tmdb = self.current  # absent, or past the preview; the send-time gate checks the whole body
+            tmdb = self.current  # nothing names a film: Radarr refuses it, and the send-time gate checks again
         if tmdb not in self.pool_ids:
             self.stop_reason = f"a write for tmdbId {tmdb}, which is not one of the pool films"
             return no(self.stop_reason)
