@@ -16,9 +16,12 @@ import time
 from pathlib import Path
 
 import openai
+import smolagents.agents
+from rich.text import Text
 from smolagents import CodeAgent, OpenAIServerModel, ToolCallingAgent
 from smolagents.memory import ActionStep
 from smolagents.models import ChatMessage, MessageRole
+from smolagents.monitoring import Monitor
 from smolagents.utils import AgentError, AgentMaxStepsError
 
 import generic_tools
@@ -63,6 +66,23 @@ NO_ANSWER = "(no answer from the user in time. Do not ask again; make your best 
 # Markers for history messages smolagents generated itself, so text a model wrote is never converted.
 _CALLS = "\x00smolpaw-tool-calls\x00"
 _RESULT = "\x00smolpaw-tool-result\x00"
+
+
+class ReadableMonitor(Monitor):
+    """smolagents' step footer, with the duration in hours, minutes and seconds instead of seconds alone."""
+
+    def update_metrics(self, step_log) -> None:
+        d = step_log.timing.duration
+        self.step_durations.append(d)
+        line = f"[Step {len(self.step_durations)}: Duration {model_status.fmt_elapsed(d) if d >= 60 else f'{d:.2f}s'}"
+        if step_log.token_usage is not None:
+            self.total_input_token_count += step_log.token_usage.input_tokens
+            self.total_output_token_count += step_log.token_usage.output_tokens
+            line += f"| Input tokens: {self.total_input_token_count:,} | Output tokens: {self.total_output_token_count:,}"
+        self.logger.log(Text(line + "]", style="dim"), level=1)
+
+
+smolagents.agents.Monitor = ReadableMonitor  # agents look the name up when they are built
 
 
 def _text(content) -> str:

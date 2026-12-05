@@ -264,5 +264,16 @@ finally:
     g.SKILLS = saved_skills
     g.MEMORY = saved_memory
 
+# --- step durations in hours, minutes and seconds ---
+from types import SimpleNamespace as _NS
+
+_mon = agent.build_agent("m").monitor
+_shown: list[str] = []
+_mon.logger = _NS(log=lambda text, level=1: _shown.append(text.plain))
+for _d in (5.5712, 3723.0):
+    _mon.update_metrics(_NS(timing=_NS(duration=_d), token_usage=None))
+check("the step footer keeps decimals under a minute and uses h/m/s above it",
+      _shown == ["[Step 1: Duration 5.57s]", "[Step 2: Duration 1h 02m 03s]"])
+
 print(f"\n{check_failed} failed")
 sys.exit(1 if check_failed else 0)

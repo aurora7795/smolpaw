@@ -18,6 +18,9 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from model_status import fmt_elapsed
+
 LOG_DIR = Path(__file__).parent.parent / "logs"
 
 
@@ -73,7 +76,7 @@ def render(path: Path) -> str | None:
     if final and start:
         try:
             d = (datetime.fromisoformat(final["t"]) - datetime.fromisoformat(start["t"])).total_seconds()
-            duration = f"{d:.0f}s"
+            duration = fmt_elapsed(round(d))
         except (KeyError, ValueError):
             pass
     out = [f"## {path.stem}", "", f"**Model:** {start.get('model')}  ", f"**Prompt:** {start.get('prompt')}", ""]

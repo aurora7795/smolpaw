@@ -699,7 +699,7 @@ def feed(log_path: Path | None = None) -> list[str]:
         elif kind in ("start", "final"):
             lines.append(f"{t} {kind}")
         elif kind == "timeout":
-            lines.append(f"{t} timeout (schedule {e.get('schedule')}, limit {e.get('limit')}s)")
+            lines.append(f"{t} timeout (schedule {e.get('schedule')}, limit {model_status.fmt_elapsed(e.get('limit') or 0)})")
     return [g._redact(line) for line in lines]
 
 
@@ -729,7 +729,7 @@ def _run_summary(path: Path | None) -> str | None:
         last_t = entries[-1].get("t", "")
         try:
             d = max(0.0, (datetime.fromisoformat(last_t) - datetime.fromisoformat(start_t)).total_seconds())
-            dur = f"{int(round(d))}s"
+            dur = model_status.fmt_elapsed(round(d))
         except (ValueError, TypeError):
             dur = "unfinished"
     else:
@@ -1458,11 +1458,15 @@ let pendingId = null;
 let startedAt = null;
 const VERBS = ["Pawing", "Sniffing", "Fetching", "Digging", "Trotting", "Scouting",
                "Rummaging", "Burrowing", "Tinkering", "Nosing around"];
+function elapsed(s) {  // as model_status.fmt_elapsed
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, two = n => String(n).padStart(2, "0");
+  return h ? h + "h " + two(m) + "m " + two(s % 60) + "s" : m ? m + "m " + two(s % 60) + "s" : s + "s";
+}
 function tick() {
   if (!startedAt) return;
   const secs = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
   const verb = VERBS[Math.floor(secs / 3) % VERBS.length];
-  $("working").textContent = verb + "... (" + secs + "s)";
+  $("working").textContent = verb + "... (" + elapsed(secs) + ")";
 }
 setInterval(tick, 1000);
 async function api(path, body) {
