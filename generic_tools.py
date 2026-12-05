@@ -10,6 +10,7 @@ safety rule lives here, not in the prompt, so the model cannot talk its way past
   - .env files can never be read or written
 """
 
+import unicodedata
 import functools
 import hashlib
 import json
@@ -70,9 +71,27 @@ def _declined() -> str:
 _ASK_LOCK = threading.Lock()  # tools can run in parallel threads: one prompt at a time, so a "y" answers what it shows
 
 
+def _visible(text: str, one_line: bool = False) -> str:
+    """`text` with characters that could hide or rearrange it shown as <U+XXXX> (#163).
+
+    Covers control, format (bidirectional, zero-width), line-separator, private and unassigned characters. Newlines and
+    tabs stay, except with `one_line`, for a path or address that must not be able to add lines to a prompt.
+    """
+    if not one_line:
+        text = text.replace("\r\n", "\n")
+    keep = "" if one_line else "\n\t"
+    return "".join(c if c in keep or c.isprintable() or unicodedata.category(c) == "Zs" else f"<U+{ord(c):04X}>" for c in text)
+
+
+LONG_PROMPT_LINES, LONG_PROMPT_CHARS = 20, 1500
+
+
 def _ask(prompt: str) -> bool:
+    if prompt.count("\n") > LONG_PROMPT_LINES or len(prompt) > LONG_PROMPT_CHARS:
+        prompt += f"\n(approving: {prompt.splitlines()[0]})"  # the first line has scrolled away by now
+    reset = "\x1b[0m" if sys.stdout.isatty() else ""  # in case earlier output left text hidden or recoloured
     with _ASK_LOCK:
-        return input(f"\n{prompt} [y/N] ").strip().lower() == "y"
+        return input(f"{reset}\n{prompt} [y/N] ").strip().lower() == "y"
 
 
 # The eval harness replaces these to script answers.
@@ -300,6 +319,10 @@ def _remember(fn):
 
 def _approved(desc: str) -> bool:
     """Ask before acting. `desc` must hold everything being approved: never cut it (#161)."""
+    for secret in _secrets():  # one holding such a character would no longer match once shown
+        if _visible(secret, one_line=True) != secret:
+            desc = desc.replace(secret, "[REDACTED]")
+    desc = _visible(desc)
     ok = CONFIRM(desc)
     _log("confirm", desc=desc, approved=ok)
     if not ok:
@@ -903,10 +926,10 @@ def http_request(method: str, url: str, body: str = "") -> str:
             _log("unseen_id", method=method, url=url, ids=unseen)
             return _redact(f"ERROR: {problem}")
         preview = f"\n  body: {body}" if body else ""
-        if not _approved(f"{method} {url}{preview}"):
+        if not _approved(f"{method} {_visible(url, one_line=True)}{preview}"):
             return _declined()
     # A GET can carry a body too: show all of it, or a "y" would send what was never seen (#158).
-    elif _web_declined(f"GET {url}" + (f"\n  body: {body}" if data is not None else ""), url, body=data is not None):
+    elif _web_declined(f"GET {_visible(url, one_line=True)}" + (f"\n  body: {body}" if data is not None else ""), url, body=data is not None):
         return _declined()
     try:
         headers = {"User-Agent": USER_AGENT, **_auth_headers(url)}  # some sites refuse requests without one
@@ -1007,7 +1030,7 @@ def fetch_page(url: str, query: str = "") -> str:
     """
     if not url.startswith(("http://", "https://")):
         return "ERROR: URL must start with http:// or https://"
-    if _web_declined(f"fetch_page {url}", url):
+    if _web_declined(f"fetch_page {_visible(url, one_line=True)}", url):
         return _declined()
     try:
         headers = {"User-Agent": USER_AGENT, **_auth_headers(url)}
@@ -1131,7 +1154,7 @@ def web_search(query: str) -> str:
     provider_fn = SEARCH_PROVIDERS.get(provider_name)
     if not provider_fn:
         return f"ERROR: unknown search provider '{provider_name}'. Valid choices: {', '.join(sorted(SEARCH_PROVIDERS.keys()))}."
-    if _web_declined(f"web_search {query}"):
+    if _web_declined(f"web_search {_visible(query, one_line=True)}"):
         return _declined()
 
     global _SEARCH_COUNT, _SEARCH_REFUNDS
@@ -1216,7 +1239,7 @@ def openapi_search(spec_url: str, keyword: str = "") -> str:
         keyword: Word to look for in endpoint paths, summaries and tags, e.g. "queue".
     """
     if spec_url not in _SPECS:
-        if _web_declined(f"openapi_search {spec_url}", spec_url):
+        if _web_declined(f"openapi_search {_visible(spec_url, one_line=True)}", spec_url):
             return _declined()
         try:
             r = requests.get(spec_url, timeout=30, allow_redirects=_follow_redirects(spec_url), hooks=_redirect_hooks())
@@ -1271,7 +1294,7 @@ def read_file(path: str, offset: int = 0) -> str:
     if _is_secret_file(p):
         _log("read_file", path=path, result="blocked (secrets file)")
         return "BLOCKED: this file holds secrets and cannot be read."
-    if not _in_scope(path) and not _approved(f"Read file outside workspace/:\n  {p}"):
+    if not _in_scope(path) and not _approved(f"Read file outside workspace/:\n  {_visible(str(p), one_line=True)}"):
         _log("read_file", path=path, result="declined")
         return _declined()
     try:
@@ -1306,7 +1329,7 @@ def list_dir(path: str = ".") -> str:
     if ".ssh" in p.parts:
         _log("list_dir", path=path, result="blocked (secrets folder)")
         return "BLOCKED: this folder holds secrets and cannot be listed."
-    if not _in_scope(path) and not _approved(f"List folder outside workspace/:\n  {p}"):
+    if not _in_scope(path) and not _approved(f"List folder outside workspace/:\n  {_visible(str(p), one_line=True)}"):
         _log("list_dir", path=path, result="declined")
         return _declined()
     try:
@@ -1369,7 +1392,7 @@ def write_file(path: str, text: str) -> str:
         _log("write_file", path=path, chars=len(text), result="blocked (secrets file)")
         return "BLOCKED: secrets files cannot be written."
     where = "" if _in_scope(path) else "  (OUTSIDE workspace/)"
-    if not _approved(f"Write {len(text)} chars to {p}{where}:\n{_replace_preview(p)}{text}"):
+    if not _approved(f"Write {len(text)} chars to {_visible(str(p), one_line=True)}{where}:\n{_replace_preview(p)}{text}"):
         _log("write_file", path=path, chars=len(text), result="declined")
         return _declined()
     saved_undo, undo_reason = _save_undo(p)
@@ -1453,7 +1476,7 @@ def edit_file(path: str, old: str, new: str) -> str:
         return (f"ERROR: old appears {hits} times in {path}; the file is unchanged. {_match_places(before, old, new)} "
                 "Send the old and new shown for the copy you want, so it matches once.")
     after = before.replace(old, new)
-    if not _approved(f"Edit {p}: replace {len(old)} chars with {len(new)}\n- {old}\n+ {new}"):
+    if not _approved(f"Edit {_visible(str(p), one_line=True)}: replace {len(old)} chars with {len(new)}\n- {old}\n+ {new}"):
         _log("edit_file", path=path, result="declined")
         return _declined()
     saved_undo, undo_reason = _save_undo(p)
@@ -1476,7 +1499,7 @@ def ask_user(question: str) -> str:
     Args:
         question: The question to show the user.
     """
-    answer = redact_pasted_secrets(_redact(ASK(question)))  # known secrets first, then pasted-credential shapes
+    answer = redact_pasted_secrets(_redact(ASK(_visible(question))))  # known secrets first, then pasted-credential shapes
     _log("ask", question=question, answer=answer)
     note_seen(answer)
     return answer
