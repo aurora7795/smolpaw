@@ -1876,3 +1876,12 @@ Hard fake Radarr, the settings of the #159 baseline: `tests/eval.py --backend ol
 **Criterion, stated before the run:** at least 27/40 to count as a challenger to `gemma4:e4b` (33/40 that morning).
 
 **Not met: 0/14.** The run was stopped at the 14th failure, when 27 passes were out of reach. 10 runs hit the step limit and 4 the stall rule; none hit the time limit. Gemma was not rerun, and this code has the #164 stall fix, which the morning's baseline did not. The eval was killed from outside, so it wrote no JSON log; the counts come from its console output. It had passed the screen (9/9 tool calls, Tidepool 3/3 and 3/3).
+
+## MiMo V2.6 9B fails the tool-call screen (2026-12-05)
+
+`mimo-v2.6:9b`, Ollama 0.40.21 (nvfp4, 8.7 GB download): `tests/screen_model.py --backend ollama --model mimo-v2.6:9b --ctx 32768`.
+
+**Criterion, stated before the run:** pass the screen, then at least 27/40 on the hard fake Radarr to count as a challenger to `gemma4:e4b`.
+
+**Not met: it failed the screen at the tool stage with 3/9 (7 needed)**, so Tidepool and the Radarr test were not run. It loaded and replied normally. The 3 passes were all on the task that needs no tool; it passed 0/3 on reading a file and 0/3 on `final_answer`. Hand probes afterwards (not scripted, so not a measurement) showed it sometimes calling `read_file` with no arguments, and answering in text instead of calling `final_answer`. Whether the empty arguments come from the model or from Ollama's parser was not established.
+
