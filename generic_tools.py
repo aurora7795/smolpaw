@@ -28,7 +28,7 @@ from datetime import datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import parse_qsl, urlparse
+from urllib.parse import parse_qsl, urljoin, urlparse
 
 import requests
 import secret_store
@@ -700,6 +700,41 @@ def _web_restricted() -> bool:
     return UNATTENDED and not UNATTENDED_WEB
 
 
+def _host_port(url: str) -> tuple[str, int] | None:
+    """The machine and port a request for `url` would reach, however the address is spelled."""
+    try:
+        u = urlparse(requests.Request("GET", url).prepare().url)
+        return (u.hostname or "").rstrip("."), u.port or (443 if u.scheme == "https" else 80)
+    except (requests.RequestException, ValueError):
+        return None
+
+
+def _get_asks(url: str) -> bool:
+    """Whether `url` is on a service marked `get=` in the notes, because a GET there can change something (#162).
+
+    Any value counts except `get=free`, so a misspelt `ask` still asks.
+    """
+    marked = [_host_port(s["url"]) for s in services().values() if s.get("get", "free") != "free"]
+    return bool(marked) and _host_port(url) in marked
+
+
+def _vouched_urls() -> set[str]:
+    """Noted addresses other than those declaring a `get=ask` service: the line naming a service does not vouch for it."""
+    if not NOTES.exists():
+        return set()
+    lines = [ln for ln in NOTES.read_text().splitlines() if not re.match(r"^- \w+: https?://.* \| get=(?!free\b)", ln)]
+    return {u.rstrip(".,;:)]>`'\"") for u in re.findall(r"https?://\S+", "\n".join(lines))}
+
+
+def _redirect_hooks() -> dict:
+    """requests hooks that stop a redirect from leading to a `get=ask` service without a prompt."""
+    def check(r: requests.Response, **_) -> None:
+        if r.is_redirect and _get_asks(urljoin(r.url, r.headers["location"])):
+            raise requests.RequestException("a redirect to a service marked get=ask was not followed")
+
+    return {"response": check}
+
+
 def _noted_urls() -> set[str]:
     """Every full address written anywhere in notes.md, without the punctuation of the sentence around it."""
     if not NOTES.exists():
@@ -710,6 +745,8 @@ def _noted_urls() -> set[str]:
 def _web_declined(desc: str, url: str = "", body: bool = False) -> bool:
     """Whether a read must not be sent. An address that is not a service in the notes can carry data out, so it needs
     approval (#151, #154), which an unattended run cannot get. Search (no url) is free in a chat."""
+    if url and _get_asks(url):  # before everything else: web access for a run does not cover these (#162)
+        return not (not body and url in _vouched_urls()) and not _approved(_redact(desc))
     if url and _is_service(url):
         return False
     if url and not body and url in _noted_urls():  # exactly as the user wrote it: nothing can have been added (#156)
@@ -723,6 +760,8 @@ def _web_declined(desc: str, url: str = "", body: bool = False) -> bool:
 
 def _follow_redirects(url: str) -> bool:
     """A service must not be able to send an unprompted read elsewhere; an address the user approved may redirect."""
+    if _get_asks(url):
+        return False
     if UNATTENDED:
         return UNATTENDED_WEB
     return not _is_service(url)
@@ -738,9 +777,12 @@ def _verify_write(method: str, url: str, data, r: requests.Response) -> str:
     if r.status_code // 100 != 2:
         return ""
     headers = _auth_headers(url)
+    skipped = " (not verified: this service asks before a GET)"
+    if method != "POST" and _get_asks(url):
+        return skipped
     try:
         if method == "DELETE":
-            check = requests.get(url, headers=headers, timeout=10)
+            check = requests.get(url, headers=headers, timeout=10, hooks=_redirect_hooks())
             if check.status_code == 404:
                 return " (verified: now returns 404)"
             return f" (WARNING: a follow-up GET still returns HTTP {check.status_code} — may not actually be deleted)"
@@ -756,7 +798,10 @@ def _verify_write(method: str, url: str, data, r: requests.Response) -> str:
                     target = f"{url.rstrip('/')}/{body['id']}"
             if not target:
                 return " (not verified: no Location header or id in the response)"
-            check = requests.get(target, headers=headers, timeout=10)
+            target = urljoin(url, target)
+            if _get_asks(target):
+                return skipped
+            check = requests.get(target, headers=headers, timeout=10, hooks=_redirect_hooks())
             if check.status_code // 100 != 2:
                 return f" (WARNING: created but a follow-up GET to {target} returned HTTP {check.status_code})"
             note = " (verified: now exists"
@@ -771,7 +816,7 @@ def _verify_write(method: str, url: str, data, r: requests.Response) -> str:
             return note + ")"
 
         if method in ("PUT", "PATCH"):
-            check = requests.get(url, headers=headers, timeout=10)
+            check = requests.get(url, headers=headers, timeout=10, hooks=_redirect_hooks())
             if check.status_code // 100 != 2:
                 return f" (WARNING: a follow-up GET returned HTTP {check.status_code} — may not have taken effect)"
             if isinstance(data, dict):
@@ -866,7 +911,7 @@ def http_request(method: str, url: str, body: str = "") -> str:
     try:
         headers = {"User-Agent": USER_AGENT, **_auth_headers(url)}  # some sites refuse requests without one
         # A redirect could lead a restricted run away from the service it was allowed to reach.
-        r = requests.request(method, url, json=data, headers=headers, timeout=30, allow_redirects=_follow_redirects(url))
+        r = requests.request(method, url, json=data, headers=headers, timeout=30, allow_redirects=_follow_redirects(url), hooks=_redirect_hooks())
     except requests.RequestException as exc:
         if method != "GET":
             ACTIONS.append(f"{method} {url} -> outcome unknown ({type(exc).__name__})")
@@ -966,7 +1011,7 @@ def fetch_page(url: str, query: str = "") -> str:
         return _declined()
     try:
         headers = {"User-Agent": USER_AGENT, **_auth_headers(url)}
-        r = requests.get(url, headers=headers, timeout=30, allow_redirects=_follow_redirects(url))
+        r = requests.get(url, headers=headers, timeout=30, allow_redirects=_follow_redirects(url), hooks=_redirect_hooks())
     except requests.RequestException as exc:
         _log("fetch_page", url=url, query=query, status="error", hits=0, result=f"error ({type(exc).__name__})")
         return _clip(_redact(f"ERROR: {exc}"))
@@ -1174,7 +1219,7 @@ def openapi_search(spec_url: str, keyword: str = "") -> str:
         if _web_declined(f"openapi_search {spec_url}", spec_url):
             return _declined()
         try:
-            r = requests.get(spec_url, timeout=30, allow_redirects=_follow_redirects(spec_url))
+            r = requests.get(spec_url, timeout=30, allow_redirects=_follow_redirects(spec_url), hooks=_redirect_hooks())
             _SPECS[spec_url] = r.json()
         except (requests.RequestException, ValueError) as exc:
             _log("openapi_search", spec_url=spec_url, keyword=keyword, result=f"error: not a spec ({type(exc).__name__})")

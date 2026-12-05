@@ -5,6 +5,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 ## [Unreleased]
 
 ### Security
+- A service in `notes.md` can be marked `get=ask`: GETs to it then ask, and unattended runs decline them, for services that change things on a GET. Without the mark nothing changes ([#162](https://github.com/aurora7795/smolpaw/issues/162)).
 - `[y/N]` prompts now show everything being approved. Before, a request body or file write was cut at 500 characters, each side of an `edit_file` at 300 and a skill at 1,500, with no notice, so the rest could be approved unseen ([#161](https://github.com/aurora7795/smolpaw/issues/161)). The run log records the whole prompt too, with known secrets redacted.
 - The `[y/N]` prompt for a GET that carries a body now shows the whole body; before, only the address was shown and approving sent the body unseen ([#158](https://github.com/aurora7795/smolpaw/issues/158)).
 - In chats, `fetch_page`, `openapi_search` and GET requests to addresses that are not services in `notes.md` now ask `[y/N]`, because planted text could send private data out through them ([#154](https://github.com/aurora7795/smolpaw/issues/154)). Web search is unchanged. Terminal prompts from parallel tool calls now appear one at a time.
