@@ -1937,6 +1937,53 @@ a = _FakeAgent([_step([ToolCall("read_file", {"p": f"p{i}"}, "x")], observations
 check_stall(a.memory.steps[-1], a)
 check("four different successful results are progress", not a.interrupted)
 
+# #164: the same rules through a real agent run, where the step is not yet in memory at the callback
+from smolagents import ToolCallingAgent as _TCA, tool as _tool  # noqa: E402
+from smolagents.models import (ChatMessage as _CM, ChatMessageToolCall as _CMTC,  # noqa: E402
+                               ChatMessageToolCallFunction as _CMTF, Model as _Model)
+
+
+@_tool
+def say(text: str) -> str:
+    """Return the text.
+
+    Args:
+        text: what to return
+    """
+    return text
+
+
+def _scripted(calls):
+    """Run a real agent that makes `calls` in order; return it and how many times the model was asked."""
+    asked = []
+
+    class Scripted(_Model):
+        def generate(self, messages, **kwargs):
+            name, arg = calls[len(asked)]
+            asked.append(name)
+            args = {"answer" if name == "final_answer" else "text": arg}
+            return _CM(role="assistant", content="", tool_calls=[
+                _CMTC(id=str(len(asked)), type="function", function=_CMTF(name=name, arguments=args))])
+
+    real = _TCA(tools=[say], model=Scripted(), step_callbacks=[check_stall], max_steps=8, verbosity_level=-1)
+    real.stall_reason = None
+    try:
+        real.run("go")
+    except _agent.AgentError:
+        pass
+    return real, len(asked)
+
+
+_real, _n = _scripted([("say", "same")] * 3 + [("say", "new"), ("final_answer", "done")])
+check("a real run stops right after the second repeated result, with no extra step",
+      _n == 3 and "repeated earlier results" in (_real.stall_reason or ""))
+_real, _n = _scripted([("say", "same")] * 2 + [("say", "new"), ("final_answer", "done")])
+check("a new result after one repeat lets a real run finish", _n == 4 and _real.stall_reason is None)
+_agent.STALL_REPEATS = 1
+_real, _n = _scripted([("say", "done"), ("final_answer", "done")])
+check("a final answer that repeats a result is not reported as a stall", _n == 2 and _real.stall_reason is None)
+_agent.STALL_REPEATS = 2
+
 # SMOLPAW_MAX_TOKENS (#95): off by default, read by build_agent, bad values ignored
 import agent as _agent95  # noqa: E402
 _saved95 = os.environ.pop("SMOLPAW_MAX_TOKENS", None)
