@@ -281,7 +281,11 @@ def check_stall(step, agent) -> None:
 
     Pure bookkeeping over agent.memory.steps; no prompt cost. Registered on every build_agent() call.
     """
+    if step.is_final_answer:
+        return  # the run is over; a stall reason now would report a finished run as stopped early
     steps = [s for s in agent.memory.steps if isinstance(s, ActionStep)]
+    if not any(s is step for s in steps):
+        steps.append(step)  # smolagents calls this before it adds the step to memory (#164)
     window = steps[-STALL_WINDOW:]
     if len(window) >= STALL_WINDOW:
         keys = {_tool_calls_key(s.tool_calls) for s in window}
