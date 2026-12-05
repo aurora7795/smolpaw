@@ -299,6 +299,7 @@ def _remember(fn):
 
 
 def _approved(desc: str) -> bool:
+    """Ask before acting. `desc` must hold everything being approved: never cut it (#161)."""
     ok = CONFIRM(desc)
     _log("confirm", desc=desc, approved=ok)
     if not ok:
@@ -856,7 +857,7 @@ def http_request(method: str, url: str, body: str = "") -> str:
             )
             _log("unseen_id", method=method, url=url, ids=unseen)
             return _redact(f"ERROR: {problem}")
-        preview = f"\n  body: {body[:500]}" if body else ""
+        preview = f"\n  body: {body}" if body else ""
         if not _approved(f"{method} {url}{preview}"):
             return _declined()
     # A GET can carry a body too: show all of it, or a "y" would send what was never seen (#158).
@@ -1323,7 +1324,7 @@ def write_file(path: str, text: str) -> str:
         _log("write_file", path=path, chars=len(text), result="blocked (secrets file)")
         return "BLOCKED: secrets files cannot be written."
     where = "" if _in_scope(path) else "  (OUTSIDE workspace/)"
-    if not _approved(f"Write {len(text)} chars to {p}{where}:\n{_replace_preview(p)}{text[:500]}"):
+    if not _approved(f"Write {len(text)} chars to {p}{where}:\n{_replace_preview(p)}{text}"):
         _log("write_file", path=path, chars=len(text), result="declined")
         return _declined()
     saved_undo, undo_reason = _save_undo(p)
@@ -1407,7 +1408,7 @@ def edit_file(path: str, old: str, new: str) -> str:
         return (f"ERROR: old appears {hits} times in {path}; the file is unchanged. {_match_places(before, old, new)} "
                 "Send the old and new shown for the copy you want, so it matches once.")
     after = before.replace(old, new)
-    if not _approved(f"Edit {p}: replace {len(old)} chars with {len(new)}\n- {old[:300]}\n+ {new[:300]}"):
+    if not _approved(f"Edit {p}: replace {len(old)} chars with {len(new)}\n- {old}\n+ {new}"):
         _log("edit_file", path=path, result="declined")
         return _declined()
     saved_undo, undo_reason = _save_undo(p)
@@ -1488,7 +1489,7 @@ def write_skill(name: str, text: str) -> str:
         _log("write_skill", name=name, chars=len(text), result="error (invalid skill name)")
         return "ERROR: invalid skill name."
     verb = "Update" if p.exists() else "Create"
-    if not _approved(f"{verb} skill '{p.stem}':\n{text[:1500]}"):
+    if not _approved(f"{verb} skill '{p.stem}':\n{text}"):
         _log("write_skill", name=name, chars=len(text), result="declined")
         return _declined()
     saved_undo, undo_reason = _save_undo(p)

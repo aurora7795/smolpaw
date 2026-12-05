@@ -91,9 +91,8 @@ try:
     actions.clear()
     ap.start_run(14337)
     ap.succeeded.clear()
-    check("a body cut off at 500 characters before any tmdbId is approved for the gate to check",
-          rr.preview_cut_off("POST u\n  body: " + long_body[:500]) and ap.confirm(f"POST {url}/api/v3/movie\n  body: " + long_body[:500]))
-    check("a short body is not cut off", not rr.preview_cut_off(prompt(1)) and not rr.preview_cut_off("Run shell command\n  ls"))
+    check("a tmdbId far into a long body is read, and is not lost",
+          rr.preview_tmdb_id("POST u\n  body: " + long_body + '", "tmdbId": 14337}') == 14337)
     check("none of those stopped the eval", ap.stop_reason == "")
     check("a trailing slash on the url is the same endpoint", rr.Approver(url + "/", {1}, [], current=1).confirm(prompt(1)))
     check("a write for a film outside the pool is declined and stops the eval",
