@@ -1868,3 +1868,11 @@ Hard fake Radarr, the settings of the #159 baseline: `tests/eval.py --backend ol
 
 **1/20 passed** (that morning: Gemma 33/40, Qwen 10/40). 11 runs hit the step limit, 4 the 400s time limit and 4 the stall rule; 1 passed. Mean 214s, 10.8 steps, 46,617 input tokens per run. No parse errors; 1 run had a failed spec lookup. It called `openapi_search` 125 times in 18 of the runs against 117 `http_request` calls. In 9 of the step-limit runs the final text was a tool call written out, which came after the last step. Another process may have used Ollama near the end (Gemma was loaded when the run finished), so the times are less reliable than the pass count.
 
+
+## Nemotron 3 Nano 4B on the hard fake Radarr, stopped early (2026-12-05)
+
+`nemotron-3-nano:4b`, Ollama, the settings of the #159 baseline: `tests/eval.py --backend ollama --ctx 32768 --max-steps 12 --run-timeout 400 --label nemotron --model nemotron-3-nano:4b --fake-radarr --radarr-task hard --n 40 --noted-url https://raw.githubusercontent.com/Radarr/Radarr/develop/src/Radarr.Api.V3/openapi.json`.
+
+**Criterion, stated before the run:** at least 27/40 to count as a challenger to `gemma4:e4b` (33/40 that morning).
+
+**Not met: 0/14.** The run was stopped at the 14th failure, when 27 passes were out of reach. 10 runs hit the step limit and 4 the stall rule; none hit the time limit. Gemma was not rerun, and this code has the #164 stall fix, which the morning's baseline did not. The eval was killed from outside, so it wrote no JSON log; the counts come from its console output. It had passed the screen (9/9 tool calls, Tidepool 3/3 and 3/3).
