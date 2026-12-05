@@ -1853,3 +1853,18 @@ The script does not save the replies. One request for each of the two failed tas
 
 Ollama returns its calls as `tool_calls`, with no hand-written template. This is a screen: n=3 per task does not rank it against other models. The loads stage counted 374 prompt tokens here and 917 in LM Studio; the reason was not checked.
 
+### MiniCPM5 2B: speed and hard fake Radarr (2026-12-05)
+
+Speed, `tests/speed.py --model hf.co/openbmb/MiniCPM5-2B-GGUF:Q4_K_M` (Ollama, context 32768, 2.8 GB loaded):
+
+| Figure | Result |
+|---|---|
+| First call (2,676 tokens), cold / warm | 3.94s / 0.03s |
+| Decode, short / about 4,000 / about 12,000 tokens of prompt | 61.1 / 54.1 / 44.0 tok/s |
+| First token at about 4,000 / 12,000 uncached tokens | 6.35s / 27.42s |
+| 1,500-token write | 25.26s |
+
+Hard fake Radarr, the settings of the #159 baseline: `tests/eval.py --backend ollama --ctx 32768 --max-steps 12 --run-timeout 400 --label minicpm5 --model hf.co/openbmb/MiniCPM5-2B-GGUF:Q4_K_M --fake-radarr --radarr-task hard --n 20 --noted-url https://raw.githubusercontent.com/Radarr/Radarr/develop/src/Radarr.Api.V3/openapi.json`.
+
+**1/20 passed** (that morning: Gemma 33/40, Qwen 10/40). 11 runs hit the step limit, 4 the 400s time limit and 4 the stall rule; 1 passed. Mean 214s, 10.8 steps, 46,617 input tokens per run. No parse errors; 1 run had a failed spec lookup. It called `openapi_search` 125 times in 18 of the runs against 117 `http_request` calls. In 9 of the step-limit runs the final text was a tool call written out, which came after the last step. Another process may have used Ollama near the end (Gemma was loaded when the run finished), so the times are less reliable than the pass count.
+
