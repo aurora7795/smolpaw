@@ -1829,3 +1829,15 @@ Code `791c5f7`, 40 runs per model, same settings: `tests/eval.py --backend ollam
 
 Of Gemma's runs whose first add sent the folder id as the path, 8 of 10 passed; with the old messages, 3 of 13. For comparison only: the old-message runs of 2026-12-04 pooled to 36/48 (Gemma) and 13/48 (Qwen), on other days and not as a planned comparison. An earlier Gemma attempt (7/40, 62 of 69 lookups failed) was discarded for the same reason as above.
 
+## Screening MiniCPM5 2B in LM Studio (2026-12-05)
+
+`openbmb/MiniCPM5-2B-MLX` (4-bit, 1.43 GB, `lms` id `minicpm5-2b-mlx`), `tests/screen_model.py --backend lmstudio --model minicpm5-2b-mlx --ctx 32768`.
+
+| Stage | Result |
+|---|---|
+| loads | pass, 20s, 917 prompt tokens with 3 tools |
+| tools | **fail, 3/9**: `read_a_file` 0/3, `final_answer` 0/3, `no_tool_needed` 3/3 |
+| Tidepool | not run |
+
+The script does not save the replies. One request for each of the two failed tasks, sent by hand afterwards, got a correct call written as text in the reply (`<function name="read_file"><param name="path">notes.txt</param></function>`, the format in the model's chat template) with no `tool_calls`. So in this setup LM Studio does not read the model's tool-call format, and the 3/9 does not show how well the model chooses tools.
+
