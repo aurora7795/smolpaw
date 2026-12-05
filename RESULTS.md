@@ -1893,3 +1893,7 @@ Hard fake Radarr, the settings of the #159 baseline: `tests/eval.py --backend ol
 
 **Not met: it failed the screen at the tool stage with 6/9 (7 needed)**, so Tidepool and the Radarr test were not run. It read the file 3/3 and handled the no-tool task 3/3, but passed 0/3 on `final_answer`. One screen of 3 runs per task; how it would do on the later stages is not known.
 
+**Second run, same evening: 7/9, which passes the tool stage** (`--stages loads,tools`, run to check the screen's new speed estimate): read a file 3/3, no tool needed 3/3, `final_answer` 1/3. The same command and model gave 6/9 and then 7/9, so Ornith sits on the threshold and the "fails" above is one draw, not a settled result. Tidepool and the Radarr test have not been run.
+
+Speed estimate from that second run (one sample each): load 1.0s (probably helped by the file still being cached from the earlier run), first token of SmolPaw's first call 12.8s, decode 19.1 tok/s.
+
