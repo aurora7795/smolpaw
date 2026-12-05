@@ -1841,3 +1841,15 @@ Of Gemma's runs whose first add sent the folder id as the path, 8 of 10 passed; 
 
 The script does not save the replies. One request for each of the two failed tasks, sent by hand afterwards, got a correct call written as text in the reply (`<function name="read_file"><param name="path">notes.txt</param></function>`, the format in the model's chat template) with no `tool_calls`. So in this setup LM Studio does not read the model's tool-call format, and the 3/9 does not show how well the model chooses tools.
 
+### The GGUF build in Ollama (2026-12-05)
+
+`ollama pull hf.co/openbmb/MiniCPM5-2B-GGUF:Q4_K_M` (1.6 GB, Ollama 0.40.21, template from the GGUF), then `tests/screen_model.py --backend ollama --model hf.co/openbmb/MiniCPM5-2B-GGUF:Q4_K_M --ctx 32768`.
+
+| Stage | Result |
+|---|---|
+| loads | pass, 6s, 374 prompt tokens with 3 tools |
+| tools | pass, 9/9 |
+| Tidepool | pass, `easy` 3/3, `hint` 3/3, 137s |
+
+Ollama returns its calls as `tool_calls`, with no hand-written template. This is a screen: n=3 per task does not rank it against other models. The loads stage counted 374 prompt tokens here and 917 in LM Studio; the reason was not checked.
+
