@@ -49,7 +49,11 @@ def urlopen(req: urllib.request.Request, timeout: float):
 
 def fmt_elapsed(seconds: float) -> str:
     seconds = int(seconds)
-    return f"{seconds}s" if seconds < 60 else f"{seconds // 60}m {seconds % 60:02d}s"
+    if seconds < 60:
+        return f"{seconds}s"
+    minutes, seconds = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}h {minutes:02d}m {seconds:02d}s" if hours else f"{minutes}m {seconds:02d}s"
 
 
 def is_retryable(exc: BaseException) -> bool:

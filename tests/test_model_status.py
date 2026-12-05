@@ -139,6 +139,7 @@ assert not ms.is_retryable(ms.openai.NotFoundError("x", response=httpx.Response(
 assert ms.is_retryable(ms.openai.RateLimitError("x", response=httpx.Response(429, request=req), body=None))
 assert "timed out" in ms.describe(ms.openai.APITimeoutError(request=req), URL)
 assert ms.fmt_elapsed(5) == "5s" and ms.fmt_elapsed(65) == "1m 05s"
+assert ms.fmt_elapsed(3600) == "1h 00m 00s" and ms.fmt_elapsed(3723.9) == "1h 02m 03s" and ms.fmt_elapsed(59.9) == "59s"
 print("ok: classification and formatting")
 
 # 9. The status layer replaces both retry layers: the client is built with max_retries=0 and smolagents' retry off.

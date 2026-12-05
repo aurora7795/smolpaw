@@ -4,6 +4,9 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Changed
+- Durations of a minute or more are shown as hours, minutes and seconds (`2m 05s`, `1h 02m 03s`) in the web page's working line, Recent runs and timeout lines, the terminal's waiting counter and step footer, and exported findings.
+
 ### Security
 - Approval prompts and the agent's questions show control, bidirectional and zero-width characters as `<U+XXXX>`, and newlines in paths and addresses likewise, so they cannot hide or forge what is being approved. A long terminal prompt repeats its target beside `[y/N]` ([#163](https://github.com/aurora7795/smolpaw/issues/163)).
 - A service in `notes.md` can be marked `get=ask`: GETs to it then ask, and unattended runs decline them, for services that change things on a GET. Without the mark nothing changes ([#162](https://github.com/aurora7795/smolpaw/issues/162)).
