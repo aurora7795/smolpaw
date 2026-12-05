@@ -1800,3 +1800,32 @@ New arm: native tool history no longer sends `stop: ["Observation:", "Calling to
 The criterion did not fail and no case clearly improved. Added up (not a test stated in advance): 42/64 old, 40/64 new. Gemma's new-arm Radarr runs hit the step limit more often (4 against 1); none of its failed Radarr runs, in either arm, had a declined call, and they failed on the posted fields (folder, missing field), as the old arm's did. No run timed out. The three changes were measured together, so the table does not separate them. No run shows that a reply was ever cut by the stop strings.
 
 Note (#159, 2026-12-04): after the runs above, the fake Radarr's 400 messages changed to name the real field and use Radarr's wording for a bad root folder. Fake Radarr figures above are from the old messages and are not comparable with later runs.
+
+## Recheck of #155 and #157 together (#119, 2026-12-05)
+
+Old arm: the code before both merges (`4f79cf9`); new arm: `123046a`. 40 runs per task per arm, script `tests/run_recheck_gate.sh` (Ollama, context 32768, 12 steps, 400s per run). The criterion was set before the run: fail if the new arm is worse on any model and task, or a model's two tasks added together, at one-sided Fisher p<0.1.
+
+| Model | Task | Old | New | p (old better) |
+|---|---|---|---|---|
+| gemma4:e4b | Tidepool hint | 32/40 | 29/40 | 0.300 |
+| gemma4:e4b | fake Radarr, hard | 27/40 | 29/40 | 0.768 |
+| gemma4:e4b | both | 59/80 | 58/80 | 0.500 |
+| qwen3.5:4b-mlx | Tidepool hint | 19/40 | 30/40 | 0.997 |
+| qwen3.5:4b-mlx | fake Radarr, hard | 8/40 | 11/40 | 0.853 |
+| qwen3.5:4b-mlx | both | 27/80 | 41/80 | 0.992 |
+
+**The criterion did not fail.** Qwen's Tidepool gain (one-sided p for "new better" 0.011, computed after the run, not a stated criterion) is one case out of four; the run cannot say whether #155 or #157 caused it.
+
+**A first attempt was discarded.** Gemma's new fake Radarr arm first scored 0/40 and stopped the script: all 66 `openapi_search` calls in it had failed. The spec is downloaded from GitHub, and the first step took about 30s longer, which points to the download timing out; the logs keep no error text ([#160](https://github.com/aurora7795/smolpaw/issues/160)). That arm was rerun and the rest completed by the same `tests/eval.py` commands, so Gemma's two fake Radarr arms ran hours apart. The rerun checked for failed lookups after each fake Radarr arm: Gemma new 0/40 runs, Qwen old 2/40, Qwen new 0/40; Gemma's old arm had 0/48 failed calls. A run with a failed lookup is still counted.
+
+## Hard fake Radarr baseline with the new error messages (#159, 2026-12-05)
+
+Code `791c5f7`, 40 runs per model, same settings: `tests/eval.py --backend ollama --ctx 32768 --max-steps 12 --run-timeout 400 --model <id> --fake-radarr --radarr-task hard --n 40 --noted-url https://raw.githubusercontent.com/Radarr/Radarr/develop/src/Radarr.Api.V3/openapi.json`.
+
+| Model | Passed | Stalled | Runs with a failed spec lookup |
+|---|---|---|---|
+| gemma4:e4b | 33/40 | 1 | 1 |
+| qwen3.5:4b-mlx | 10/40 | 12 | 0 |
+
+Of Gemma's runs whose first add sent the folder id as the path, 8 of 10 passed; with the old messages, 3 of 13. For comparison only: the old-message runs of 2026-12-04 pooled to 36/48 (Gemma) and 13/48 (Qwen), on other days and not as a planned comparison. An earlier Gemma attempt (7/40, 62 of 69 lookups failed) was discarded for the same reason as above.
+
