@@ -11,7 +11,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - `openapi_search`, `list_skills` and `ask_user` now mask secrets the harness already knows before the result reaches the model ([#146](https://github.com/aurora7795/smolpaw/issues/146)).
 
 ### Changed
-- Screened MiniCPM5 2B (MLX, LM Studio): failed the tool-call stage because its calls arrive as plain text (RESULTS.md).
+- Screened MiniCPM5 2B (MLX, LM Studio): failed the tool-call stage because its calls arrive as plain text (RESULTS.md). The GGUF build in Ollama passed the screen: tool calls 9/9, Tidepool 6/6.
 - Rechecked #155 and #157 together at 40 runs per task per arm: nothing worse beyond noise. Recorded a new hard fake Radarr baseline (#159): Gemma 33/40, Qwen 10/40 (RESULTS.md). Found on the way: those runs depend on a download from GitHub ([#160](https://github.com/aurora7795/smolpaw/issues/160)).
 - `tests/fake_radarr.py` refuses a bad add as Radarr does ([#159](https://github.com/aurora7795/smolpaw/issues/159)): the error names the real field (`RootFolderPath`, not `folder`) and says `Invalid Path: '3'` or `Root folder '/x' does not exist`. Fake Radarr results from before this change are not comparable with later ones.
 - Merge-gate comparisons now have a set sample size: 20 runs per task per arm for small wording fixes, 40 for changes meant to improve behaviour, judged per task and per model (CLAUDE.md, [#119](https://github.com/aurora7795/smolpaw/issues/119)). `tests/run_recheck_gate.sh` rechecks #155 and #157 together at that size.
