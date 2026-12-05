@@ -21,6 +21,7 @@ The approver reads the prompt, which shows the whole body, and a second gate (`A
 run's film. Nothing is sent that either check could not see.
 """
 
+import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -96,9 +97,15 @@ def has_other_film_id(text: str) -> bool:
 
 
 def preview_tmdb_id(desc: str) -> int | None:
-    """The tmdbId in the body shown by a confirmation prompt, or None when it is not there."""
-    m = re.search(r'"tmdbId"\s*:\s*(\d+)', desc)
-    return int(m.group(1)) if m else None
+    """The film's own (top-level) tmdbId in the body shown by a confirmation prompt, or None when it has none.
+
+    Not the first match in the text: a lookup result also carries its collection's tmdbId.
+    """
+    try:
+        tmdb = json.loads(desc.split("body: ", 1)[1]).get("tmdbId")
+    except (IndexError, ValueError, AttributeError):
+        return None
+    return tmdb if isinstance(tmdb, int) else None
 
 
 @dataclass

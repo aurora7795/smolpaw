@@ -93,6 +93,8 @@ try:
     ap.succeeded.clear()
     check("a tmdbId far into a long body is read, and is not lost",
           rr.preview_tmdb_id("POST u\n  body: " + long_body + '", "tmdbId": 14337}') == 14337)
+    check("a collection's tmdbId ahead of the film's own is not mistaken for it",
+          rr.preview_tmdb_id('POST u\n  body: {"collection": {"tmdbId": 999}, "tmdbId": 14337}') == 14337)
     check("none of those stopped the eval", ap.stop_reason == "")
     check("a trailing slash on the url is the same endpoint", rr.Approver(url + "/", {1}, [], current=1).confirm(prompt(1)))
     check("a write for a film outside the pool is declined and stops the eval",
