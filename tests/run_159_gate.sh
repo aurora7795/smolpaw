@@ -25,17 +25,25 @@ arm() { # model case old|new [old passes, to stop the new arm once it is decided
   [[ $side == old ]] && dir=$OLD || dir=$NEW
   log=$OUT/$case-$side-${model/:/_}.log
   if [[ $case == tidepool ]]; then args=(--tidepool hint); else args=(--fake-radarr --radarr-task hard --noted-url $SPEC); fi
-  : > $log
-  (cd $dir && exec $PY -u tests/eval.py --backend ollama --ctx 32768 --max-steps 12 --run-timeout 400 --n $N \
-    --label g159-$case-$side --model $model $args) > $log 2>&1 &
-  pid=$!
-  while kill -0 $pid 2>/dev/null; do
-    if [[ -n $base ]] && better $base $N $((N - $(fails $log))) $N; then
-      kill $pid; echo "STOP: criterion failed, $model $case worse (old $base/$N, new $(passes $log) passed, $(fails $log) failed)"; exit 1
-    fi
-    sleep 20
+  if [[ $side == old ]] && grep -q '^  => [0-9]*/' $log 2>/dev/null; then  # an earlier attempt finished this arm: same code, keep it
+    k[$case-$side-$model]=$(passes $log); echo "$(date '+%H:%M') $model $case $side: ${k[$case-$side-$model]}/$N (kept from an earlier attempt)"; return
+  fi
+  local try
+  for try in 1 2 3; do  # the eval stops without running when it cannot load the spec (#160): wait and try again
+    : > $log
+    (cd $dir && exec $PY -u tests/eval.py --backend ollama --ctx 32768 --max-steps 12 --run-timeout 400 --n $N \
+      --label g159-$case-$side --model $model $args) > $log 2>&1 &
+    pid=$!
+    while kill -0 $pid 2>/dev/null; do
+      if [[ -n $base ]] && better $base $N $((N - $(fails $log))) $N; then
+        kill $pid; echo "STOP: criterion failed, $model $case worse (old $base/$N, new $(passes $log) passed, $(fails $log) failed)"; exit 1
+      fi
+      sleep 20
+    done
+    wait $pid && break
+    grep -q "could not load the API spec" $log && (( try < 3 )) && { echo "$(date '+%H:%M') spec not loaded, waiting"; sleep 120; continue; }
+    echo "ERROR: eval failed, see $log"; exit 2
   done
-  wait $pid || { echo "ERROR: eval failed, see $log"; exit 2; }
   k[$case-$side-$model]=$(passes $log)
   echo "$(date '+%H:%M') $model $case $side: ${k[$case-$side-$model]}/$N"
 }
