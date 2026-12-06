@@ -1912,3 +1912,21 @@ Criterion, stated before the run (CLAUDE.md §6): merge only if neither model ge
 Neither gap is beyond noise, so the rule gave "STOP: no model clearly improved", applied by the script before the numbers were seen. Tidepool was not run. The branch was merged afterwards at the owner's decision, without meeting the gate (the hint is about 6 tokens and nothing got worse).
 
 Caveats: the Gemma old arm came from an earlier attempt that was reused, and the first Gemma new-arm attempt was killed at run 20 and restarted from scratch. During the Qwen arms another machine on the network sent requests to the same Ollama and a second model was loaded, so the Qwen figures carry that confound (timeouts counted in the logs: old 1, new 0). The Gemma baseline was already 36/40, so there was little room to move.
+
+## Current weather without a key: one line in notes.md decides it (2026-12-06, #147)
+
+Question: the exploratory London run failed because the agent had no known keyless weather source. Does a line in `notes.md` fix that? No agent code or prompt changed; only the notes differ.
+
+Fixture: `tests/fake_weather.py`, a fake service shaped like wttr.in (`/<city>?format=3` gives `London: ⛅️  +27°C`), run with `tests/eval.py --weather none|bare|line` (script `tests/run_147_weather.sh`, logs in `logs/gate147/`). The temperatures are odd for the place, so a match was read, not guessed. A run passes only if the service was really asked for the city and the answer holds its temperature. Keyed or `/api/` paths answer 401, as the services models invent do. Four cities in rotation, 20 runs per arm.
+
+Criterion, stated before the run: `line` is worth adding to `notes.example.md` if both models pass at least 16 of 20 with it and each clearly beats `none` (one-sided Fisher p < 0.1).
+
+| Notes say | Gemma 4 E4B | Qwen 3.5 4B |
+|---|---|---|
+| nothing about weather (`none`) | 0/20 (4 stalled) | 0/20 (11 stalled) |
+| the service, what it is (`bare`) | 1/20 (7 stalled) | 2/20 (13 stalled) |
+| the service and how to ask (`line`) | **20/20**, 7s, 5.7K tokens a run | **20/20**, 14s, 6.9K tokens a run |
+
+Criterion met (p < 0.001 on both). Naming the service alone does not help: the model needs the URL form, and with `bare` it keeps trying other addresses until it stalls.
+
+Caveats: the fixture serves from a local address, so this shows the models use a notes line, not that wttr.in itself answers as the fixture does (it was not called). The `none` arm cannot succeed by construction, since nothing tells the model where to look; it measures the starting point seen in the London run. Not measured: whether the line costs anything on other tasks. It sits in `notes.md`, which every call inlines (about 40 tokens), and it makes GETs to wttr.in run without asking, with the city name sent to it, so it is an optional line in the example, not a default.

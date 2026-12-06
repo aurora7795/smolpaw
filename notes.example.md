@@ -16,6 +16,9 @@ The harness adds the key from .env to requests for these hosts. Never put keys h
 - myservice: http://192.168.1.50:8080 | key_env=MYSERVICE_API_KEY | header=X-Api-Key
   One line on what it is, for example "home media library manager".
 
+- weather: https://wttr.in
+  Current weather, no API key. GET https://wttr.in/<city>?format=3 gives one line. (Optional: only the city name is sent.)
+
 ## Devices
 Devices the ssh_run tool can log into (a router, a NAS). Every command asks you first; the password is read from the named variable (save it under Settings > Secrets, or in .env), so the model never sees it.
 Format: `- name: ssh user@host | pass_env=ENV_VAR | port=22` (leave out pass_env to log in with an ssh key, port is optional)

@@ -8,6 +8,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - `tests/eval.py --noted-url` downloads the API spec once before the runs and stops if it cannot, so a failed download is no longer counted as a model failure ([#160](https://github.com/aurora7795/smolpaw/issues/160)).
 
 ### Added
+- `notes.example.md` shows an optional keyless weather line (wttr.in). With it in the notes, both models answered a weather question 20 of 20; without it, 0 of 20 ([#147](https://github.com/aurora7795/smolpaw/issues/147), RESULTS.md). Test tools: `tests/fake_weather.py`, `tests/eval.py --weather none|bare|line`, `tests/run_147_weather.sh`.
 - `agent.py -p --text`: plain text work in one model call with no tools, no system prompt, no notes and no memory; the reply alone on stdout, nothing written to `logs/`, and a reply cut off by the token cap exits 3. `-p -` reads the request from stdin ([#150](https://github.com/aurora7795/smolpaw/issues/150)).
 - `tests/screen_model.py` prints and saves a speed estimate once a model has loaded (load time, first token of SmolPaw's first call, decode tok/s; one sample each), so models that fail the screen get speed figures too. It never affects pass or fail.
 
