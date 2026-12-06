@@ -1225,7 +1225,8 @@ def _write_hints(spec: dict, method: str, path: str, op: dict) -> str:
             if word in target:
                 target = target[:target.index(word) + len(word) - 1]
         params = [x.get("name") for x in (spec["paths"][target]["get"].get("parameters") or []) if isinstance(x, dict) and x.get("in") == "query"]
-        lines.append(f"{field} <- GET {target}" + (f"?{params[0]}=" if params and params[0] else ""))  # the parameter a lookup takes (term, not q)
+        lines.append(f"{field} <- GET {target}" + (f"?{params[0]}=" if params and params[0] else "")  # the parameter a lookup takes (term, not q)
+                     + (" (the path, not the id)" if str(field).endswith("Path") else ""))  # (#159)
     return ("\n    Fill from a GET, not from memory: " + "; ".join(lines[:8])) if lines else ""
 
 
