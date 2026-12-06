@@ -538,15 +538,19 @@ def run_linux(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     g.NOTES = tmp / f"linux-{case_name}" / "notes.md"
     g.CONFIRM = linux_fixture.confirm
     g.ASK = lambda q: "(no answer: nobody is at the keyboard. Do not ask again; make your best attempt.)"
-    if args.clip_alternate and args.skill_alternate:
-        raise SystemExit("--clip-alternate and --skill-alternate cannot be combined")
-    arms = (args.skill_alternate or args.clip_alternate or "").split(",") if (args.skill_alternate or args.clip_alternate) else [None]
-    kind = "skill" if args.skill_alternate else "clip"
+    chosen = [(k, v) for k, v in (("clip", args.clip_alternate), ("skill", args.skill_alternate), ("list", args.list_alternate)) if v]
+    if len(chosen) > 1:
+        raise SystemExit("--clip-alternate, --skill-alternate and --list-alternate cannot be combined")
+    kind, arms = (chosen[0][0], chosen[0][1].split(",")) if chosen else ("clip", [None])
+    if kind == "list":
+        set_triage_skill("long")  # the long draft is on offer in every run; only the line that names it changes
     results: dict = {arm: [] for arm in arms}
     for i in range(1, args.n * len(arms) + 1):
         arm = arms[(i - 1) % len(arms)]  # alternate run by run, so drift in the model or the machine reaches every arm alike
         if arm and kind == "clip":
             g.CLIP_STYLE = arm
+        elif arm and kind == "list":
+            g.SKILL_LIST_STYLE = arm
         elif arm:
             set_triage_skill(arm)
         r = run_once(args.model, case.prompt, case.expects, args.max_steps, args.backend, not args.text_history,
@@ -641,6 +645,9 @@ def main() -> None:
     ap.add_argument("--skill-alternate", metavar="ARMS", default=None,
                     help="with --linux: run these Linux triage skill drafts (comma-separated: none, short, long; files in "
                          "tests/skills_121/) in turn, run by run, N runs each, one log per arm (#121)")
+    ap.add_argument("--list-alternate", metavar="STYLES", default=None,
+                    help="with --linux: run these wordings of the line that names longer skills (comma-separated: name, title, "
+                         "directive) in turn, with the long triage draft on offer in every run, one log per wording (#121)")
     ap.add_argument("--journal-first", action="store_true",
                     help="with --linux: the prompt points at the system journal, so the first command is long enough to be clipped (#123)")
     ap.add_argument("--weather", choices=["none", "bare", "line"], metavar="NOTES",

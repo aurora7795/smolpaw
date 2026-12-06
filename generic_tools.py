@@ -1742,6 +1742,20 @@ You are SmolPaw, an agent on the user's Mac. Work out how to meet the user's goa
 
 
 INLINE_SKILL_MAX = 1500  # chars; longer skills are listed by name and read on demand
+# How the list of longer skills reads (#121): "name" is the default, "title" adds each skill's first line, "directive"
+# adds the first line and tells the model to read a skill before a task it covers. Only "name" is measured as a default.
+SKILL_LIST_STYLE = "name"
+
+
+def _skill_list_line(listed: list[tuple[str, str]]) -> str:
+    """The prompt line that names the skills not shown in full."""
+    if SKILL_LIST_STYLE == "name":
+        return "Longer skills (read with read_skill): " + ", ".join(name for name, _ in listed)
+    items = [f"{name} ({text.splitlines()[0].lstrip('# ').strip()})" if text.strip() else name for name, text in listed]
+    line = "Longer skills (read with read_skill): " + "; ".join(items)
+    if SKILL_LIST_STYLE == "directive":
+        line += ". If a skill covers your task, call read_skill with its name before anything else."
+    return line
 
 
 def instruction_sections() -> list[tuple[str, str]]:
@@ -1754,7 +1768,7 @@ def instruction_sections() -> list[tuple[str, str]]:
     parts = [("guidance", GUIDANCE), ("home folder", f"Home folder: {Path.home()}. Shell commands start in workspace/. File tools take paths relative to workspace/; you can reach the home folder, e.g. Downloads, by full path or ~ (the user is asked first)."), ("notes.md", f"--- notes.md ---\n{notes}")]
     parts += [(f"skill: {name}", f"--- skill: {name} ---\n{text}") for name, text in inline]
     if listed:
-        parts.append(("skill list", "Longer skills (read with read_skill): " + ", ".join(name for name, _ in listed)))
+        parts.append(("skill list", _skill_list_line(listed)))
     return parts
 
 

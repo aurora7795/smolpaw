@@ -4172,6 +4172,23 @@ check("a skill write's prompt shows the whole text", len(prompts) == 1 and "HIDD
 g.UNDO_DIR, g.SKILLS = saved_undo_dir, saved_skills_full
 
 
+# --- how longer skills are named in the prompt (#121) ---
+_listed = [("triage", "# Triage: find the fault\n" + "x" * 1600)]
+_saved_list = g.SKILL_LIST_STYLE
+try:
+    check("skill list: the default style is the bare name", _saved_list == "name")
+    g.SKILL_LIST_STYLE = "name"
+    check("skill list, name: only the names", g._skill_list_line(_listed) == "Longer skills (read with read_skill): triage")
+    g.SKILL_LIST_STYLE = "title"
+    _l = g._skill_list_line(_listed)
+    check("skill list, title: the first line of each skill, without the # marker, and no instruction",
+          "triage (Triage: find the fault)" in _l and "before anything else" not in _l)
+    g.SKILL_LIST_STYLE = "directive"
+    check("skill list, directive: the title and the instruction to read first",
+          "triage (Triage: find the fault)" in g._skill_list_line(_listed) and "read_skill with its name before anything else" in g._skill_list_line(_listed))
+finally:
+    g.SKILL_LIST_STYLE = _saved_list
+
 # --- clip styles (#123, #105) ---
 _long = "".join(f"line {i:04d}\n" for i in range(1200))  # 10,800 characters, newest line last
 _saved_style = g.CLIP_STYLE
