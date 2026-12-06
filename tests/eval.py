@@ -553,7 +553,7 @@ def run_linux(args, tmp: Path, case_name: str, ctx: int | None) -> None:
             g.SKILL_LIST_STYLE = arm
         elif arm:
             set_triage_skill(arm)
-        r = run_once(args.model, case.prompt, case.expects, args.max_steps, args.backend, not args.text_history,
+        r = run_once(args.model, case.prompt + args.task_suffix, case.expects, args.max_steps, args.backend, not args.text_history,
                      check=lambda: linux_fixture.check(case, list(g.ACTIONS)))
         results[arm].append(r)
         print_run(i, r)
@@ -648,6 +648,8 @@ def main() -> None:
     ap.add_argument("--list-alternate", metavar="STYLES", default=None,
                     help="with --linux: run these wordings of the line that names longer skills (comma-separated: name, title, "
                          "directive) in turn, with the long triage draft on offer in every run, one log per wording (#121)")
+    ap.add_argument("--task-suffix", default="", metavar="TEXT",
+                    help="with --linux: add this text to the end of the task (#121: does the model read a skill when the task itself says so?)")
     ap.add_argument("--journal-first", action="store_true",
                     help="with --linux: the prompt points at the system journal, so the first command is long enough to be clipped (#123)")
     ap.add_argument("--weather", choices=["none", "bare", "line"], metavar="NOTES",
