@@ -663,5 +663,23 @@ uncapped = agent_mod.build_agent("m", "tool", 3, "generic", "ollama", True)
 check("build_agent: max_tokens reaches the model's request kwargs", capped.model.kwargs.get("max_tokens") == 512)
 check("build_agent: no max_tokens by default", "max_tokens" not in uncapped.model.kwargs)
 
+# --- the Linux triage skill arms (#121) ---
+import generic_tools as _g
+_saved_skills = _g.SKILLS
+_g.SKILLS = Path(tempfile.mkdtemp())
+try:
+    ev.set_triage_skill("short")
+    _short = (_g.SKILLS / "linux-triage.md").read_text()
+    ev.set_triage_skill("long")
+    _long_skill = (_g.SKILLS / "linux-triage.md").read_text()
+    check("triage arms: short and long copy their own draft, and the short one is inline-sized, the long one listed",
+          _short != _long_skill and len(_short) <= _g.INLINE_SKILL_MAX < len(_long_skill))
+    ev.set_triage_skill("none")
+    check("triage arms: none removes the skill again", not (_g.SKILLS / "linux-triage.md").exists())
+    ev.set_triage_skill("none")
+    check("triage arms: none twice is harmless", not (_g.SKILLS / "linux-triage.md").exists())
+finally:
+    _g.SKILLS = _saved_skills
+
 print(f"\n{check_failed} failed")
 sys.exit(1 if check_failed else 0)
