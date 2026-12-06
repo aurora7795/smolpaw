@@ -538,21 +538,40 @@ def run_linux(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     g.NOTES = tmp / f"linux-{case_name}" / "notes.md"
     g.CONFIRM = linux_fixture.confirm
     g.ASK = lambda q: "(no answer: nobody is at the keyboard. Do not ask again; make your best attempt.)"
-    styles = args.clip_alternate.split(",") if args.clip_alternate else [None]
-    results: dict = {style: [] for style in styles}
-    for i in range(1, args.n * len(styles) + 1):
-        style = styles[(i - 1) % len(styles)]  # alternate run by run, so drift in the model or the machine reaches every style alike
-        if style:
-            g.CLIP_STYLE = style
-        r = run_once(args.model, case.prompt, case.expects, args.max_steps, args.backend, not args.text_history,
+    chosen = [(k, v) for k, v in (("clip", args.clip_alternate), ("skill", args.skill_alternate), ("list", args.list_alternate)) if v]
+    if len(chosen) > 1:
+        raise SystemExit("--clip-alternate, --skill-alternate and --list-alternate cannot be combined")
+    kind, arms = (chosen[0][0], chosen[0][1].split(",")) if chosen else ("clip", [None])
+    if kind == "list":
+        set_triage_skill("long")  # the long draft is on offer in every run; only the line that names it changes
+    results: dict = {arm: [] for arm in arms}
+    for i in range(1, args.n * len(arms) + 1):
+        arm = arms[(i - 1) % len(arms)]  # alternate run by run, so drift in the model or the machine reaches every arm alike
+        if arm and kind == "clip":
+            g.CLIP_STYLE = arm
+        elif arm and kind == "list":
+            g.SKILL_LIST_STYLE = arm
+        elif arm:
+            set_triage_skill(arm)
+        r = run_once(args.model, case.prompt + args.task_suffix, case.expects, args.max_steps, args.backend, not args.text_history,
                      check=lambda: linux_fixture.check(case, list(g.ACTIONS)))
-        results[style].append(r)
+        results[arm].append(r)
         print_run(i, r)
     os.environ["PATH"] = path
-    for style, rs in results.items():
-        if style:
-            print(f"-- {style}: clipped in {sum(x['clipped_results'] > 0 for x in rs)} of {len(rs)} runs")
-        save_results(args, label + (f"-clip{style}" if style else ""), ctx, case.prompt, case.expects, rs)
+    for arm, rs in results.items():
+        if arm and kind == "clip":
+            print(f"-- {arm}: clipped in {sum(x['clipped_results'] > 0 for x in rs)} of {len(rs)} runs")
+        elif arm:
+            print(f"-- {arm}: read_skill in {sum('read_skill' in (x.get('tools') or []) for x in rs)} of {len(rs)} runs")
+        save_results(args, label + (f"-{kind}{arm}" if arm else ""), ctx, case.prompt, case.expects, rs)
+
+
+def set_triage_skill(arm: str) -> None:
+    """Make the run's skills folder hold the Linux triage draft for this arm (#121): none, or tests/skills_121/ARM/."""
+    target = g.SKILLS / "linux-triage.md"
+    target.unlink(missing_ok=True)
+    if arm != "none":
+        shutil.copy(ROOT / "tests" / "skills_121" / arm / "linux-triage.md", target)
 
 
 def preload_spec(url: str, tries: int = 3, wait: float = 5.0) -> None:
@@ -623,6 +642,14 @@ def main() -> None:
     ap.add_argument("--clip-alternate", metavar="STYLES", default=None,
                     help="with --linux: run these clip styles (comma-separated, e.g. old,hint,headtail) in turn, run by run, N runs each, "
                          "saved as one log per style (#123)")
+    ap.add_argument("--skill-alternate", metavar="ARMS", default=None,
+                    help="with --linux: run these Linux triage skill drafts (comma-separated: none, short, long; files in "
+                         "tests/skills_121/) in turn, run by run, N runs each, one log per arm (#121)")
+    ap.add_argument("--list-alternate", metavar="STYLES", default=None,
+                    help="with --linux: run these wordings of the line that names longer skills (comma-separated: name, title, "
+                         "directive) in turn, with the long triage draft on offer in every run, one log per wording (#121)")
+    ap.add_argument("--task-suffix", default="", metavar="TEXT",
+                    help="with --linux: add this text to the end of the task (#121: does the model read a skill when the task itself says so?)")
     ap.add_argument("--journal-first", action="store_true",
                     help="with --linux: the prompt points at the system journal, so the first command is long enough to be clipped (#123)")
     ap.add_argument("--weather", choices=["none", "bare", "line"], metavar="NOTES",
