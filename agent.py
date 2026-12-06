@@ -514,6 +514,49 @@ def run_noninteractive(agent, model: str, prompt: str, toolset: str = "generic",
             tail_thread.join(timeout=2.0)
 
 
+def run_text(prompt: str, model_id: str, backend: str = "ollama", out_stream=sys.stdout, err_stream=sys.stderr,
+             model=None) -> int:
+    """`-p --text` (#150): one model call with no tools, no system prompt, no notes and no memory.
+
+    The reply goes to stdout and nothing else does. Nothing is written to logs/, because the prompt may be other
+    people's text. A reply cut off by the token cap or the context limit is reported and exits 3 rather than 0.
+    """
+    if not prompt.strip():
+        err_stream.write("Error: the prompt is empty.\n")
+        return 1
+    try:
+        model = model or build_text_model(model_id, backend)
+        reply = model.generate([ChatMessage(role=MessageRole.USER, content=prompt)])
+    except Exception as exc:
+        err_stream.write(f"[Error] {exc}\n")
+        return 1
+    text = reply.content if isinstance(reply.content, str) else "".join(
+        part.get("text", "") for part in (reply.content or []) if isinstance(part, dict))
+    if not text.strip():
+        err_stream.write("[Error] the model returned an empty reply.\n")
+        return 1
+    out_stream.write(text.rstrip("\n") + "\n")
+    out_stream.flush()
+    choices = getattr(reply.raw, "choices", None)
+    if choices and getattr(choices[0], "finish_reason", None) == "length":
+        err_stream.write("[Warning] the reply was cut off by the token cap or the context limit; it is not complete.\n")
+        return 3
+    return 0
+
+
+def build_text_model(model_id: str | None = None, backend: str = "ollama"):
+    """The model for `--text`: no tools, no history marking, the same retries and status lines as an agent run."""
+    cfg = BACKENDS[backend]
+    max_tokens = env_max_tokens()
+    return StatusModel(model_id=model_id or cfg["model"], api_base=cfg["url"], api_key=cfg["key"],
+                       **({"max_tokens": max_tokens} if max_tokens else {}))
+
+
+def read_prompt(value: str, stdin=None) -> str:
+    """`-p -` reads the prompt from stdin; any other value is the prompt."""
+    return (stdin or sys.stdin).read() if value == "-" else value
+
+
 def terminal_relay(approvals) -> None:
     """Let the terminal answer a pending web-style prompt too, racing the browser; first answer wins.
 
@@ -547,9 +590,12 @@ def terminal_relay(approvals) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("-p", "--prompt", dest="prompt", default=None,
-                        help="run once non-interactively with this request and exit")
+                        help="run once non-interactively with this request and exit; -p - reads the request from stdin")
     parser.add_argument("--json", dest="json_mode", action="store_true",
                         help="with -p: print run log entries as JSON lines to stdout")
+    parser.add_argument("--text", action="store_true",
+                        help="with -p: one model call with no tools (summarise, rewrite, classify); "
+                             "the reply goes to stdout and nothing is logged")
     parser.add_argument("--allow-web", action="store_true",
                         help="with -p: let the run reach any web address and search, not only services in notes.md")
     parser.add_argument("--backend", choices=sorted(BACKENDS), default="ollama",
@@ -573,6 +619,10 @@ def main() -> None:
         parser.error("--json requires -p")
     if args.allow_web and args.prompt is None:
         parser.error("--allow-web requires -p")
+    if args.text and args.prompt is None:
+        parser.error("--text requires -p")
+    if args.text and (args.json_mode or args.allow_web or args.web or args.tools != "generic"):
+        parser.error("--text cannot be combined with --json, --allow-web, --web or --tools radarr")
 
     load_env()
     model_status.REPORTER.stream = sys.stderr  # the CLI shows model waits, retries and errors; the eval and web do not
@@ -580,6 +630,9 @@ def main() -> None:
     max_steps = args.max_steps or int(os.environ.get("MAX_STEPS", MAX_STEPS))
 
     if args.prompt is not None:
+        args.prompt = read_prompt(args.prompt)
+        if args.text:
+            sys.exit(run_text(args.prompt, args.model, args.backend))
         if args.tools != "generic":
             sys.stderr.write("Error: -p is only supported with generic tools (not radarr).\n")
             sys.exit(1)

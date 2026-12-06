@@ -275,5 +275,76 @@ for _d in (5.5712, 3723.0):
 check("the step footer keeps decimals under a minute and uses h/m/s above it",
       _shown == ["[Step 1: Duration 5.57s]", "[Step 2: Duration 1h 02m 03s]"])
 
+
+# --- --text: one call, no tools (#150) ---
+from smolagents.models import ChatMessage as _CM, MessageRole as _MR
+
+
+class _TextModel:
+    """Records what it was sent; replies with `text` and the given finish reason."""
+
+    def __init__(self, text="the summary", finish="stop"):
+        self.calls, self.text, self.finish = [], text, finish
+
+    def generate(self, messages, **kwargs):
+        self.calls.append((messages, kwargs))
+        raw = _NS(choices=[_NS(finish_reason=self.finish)])
+        return _CM(role=_MR.ASSISTANT, content=self.text, raw=raw)
+
+
+_logs_before = set(g.LOG_DIR.iterdir()) if g.LOG_DIR.exists() else set()
+_m = _TextModel()
+_out, _err = io.StringIO(), io.StringIO()
+_code = agent.run_text("Summarise: cats", "m", out_stream=_out, err_stream=_err, model=_m)
+check("--text exits 0 and prints only the reply on stdout", _code == 0 and _out.getvalue() == "the summary\n")
+_msgs, _kw = _m.calls[0]
+check("--text sends one user message and nothing else (no system prompt, notes or memory)",
+      len(_m.calls) == 1 and len(_msgs) == 1 and _msgs[0].role == _MR.USER and _msgs[0].content == "Summarise: cats")
+check("--text passes no tools to the model", not _kw.get("tools_to_call_from"))
+check("--text writes no run log", (set(g.LOG_DIR.iterdir()) if g.LOG_DIR.exists() else set()) == _logs_before)
+check("--text prints nothing to stderr on success", _err.getvalue() == "")
+
+_out, _err = io.StringIO(), io.StringIO()
+_code = agent.run_text("long", "m", out_stream=_out, err_stream=_err, model=_TextModel("half a sent", finish="length"))
+check("--text reports a reply cut off by the cap: exit 3 and a warning on stderr",
+      _code == 3 and "cut off" in _err.getvalue() and "half a sent" in _out.getvalue())
+
+_out, _err = io.StringIO(), io.StringIO()
+_code = agent.run_text("x", "m", out_stream=_out, err_stream=_err, model=_TextModel("  \n"))
+check("--text treats an empty reply as an error", _code == 1 and _out.getvalue() == "" and "empty reply" in _err.getvalue())
+
+_out, _err = io.StringIO(), io.StringIO()
+_code = agent.run_text("   \n", "m", out_stream=_out, err_stream=_err, model=_TextModel())
+check("--text refuses an empty prompt without calling the model", _code == 1 and "empty" in _err.getvalue())
+
+
+class _BrokenModel:
+    def generate(self, messages, **kwargs):
+        raise RuntimeError("cannot reach the model server")
+
+
+_out, _err = io.StringIO(), io.StringIO()
+_code = agent.run_text("x", "m", out_stream=_out, err_stream=_err, model=_BrokenModel())
+check("--text reports a model error on stderr and exits 1",
+      _code == 1 and _out.getvalue() == "" and "cannot reach" in _err.getvalue())
+
+check("-p - reads the prompt from stdin", agent.read_prompt("-", io.StringIO("from stdin\n")) == "from stdin\n")
+check("-p with text keeps the text as given", agent.read_prompt("plain", io.StringIO("ignored")) == "plain")
+
+_text_model = agent.build_text_model("m", "ollama")
+check("build_text_model makes a plain model with no tools of its own", _text_model.model_id == "m")
+
+
+def _cli(*argv, stdin=""):
+    """Run agent.py as a process; `--text` with a fake model is not possible there, so only argument errors."""
+    return subprocess.run([sys.executable, str(Path(agent.__file__)), *argv], input=stdin, capture_output=True,
+                          text=True, timeout=60)
+
+
+for _bad in (["--text"], ["-p", "x", "--text", "--json"], ["-p", "x", "--text", "--allow-web"],
+             ["-p", "x", "--text", "--tools", "radarr"]):
+    _r = _cli(*_bad)
+    check(f"{' '.join(_bad)} is refused with a usage error", _r.returncode == 2 and "--text" in _r.stderr)
+
 print(f"\n{check_failed} failed")
 sys.exit(1 if check_failed else 0)
