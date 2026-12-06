@@ -611,6 +611,8 @@ def main() -> None:
                          + "|".join([*linux_fixture.CASES, "all"]))
     ap.add_argument("--probe", action="store_true",
                     help="first-contact case: an invented device the model knows nothing about (#100)")
+    ap.add_argument("--clip-style", choices=["old", "hint", "headtail"], default=None,
+                    help="how a result over the output limit is cut (#123): old, hint (says how to see the rest) or headtail (keeps a command's end)")
     ap.add_argument("--weather", choices=["none", "bare", "line"], metavar="NOTES",
                     help="fake keyless weather service (#147); NOTES is what notes.md says about it: none, bare (what it is) or line (what it is and how to ask)")
     ap.add_argument("--fake-radarr", action="store_true",
@@ -657,6 +659,8 @@ def main() -> None:
     RUN_TIMEOUT = args.run_timeout or None
     g.UNSEEN_ID_GUARD = not args.no_id_guard
     g.WRITE_HINTS = not args.no_write_hints
+    if args.clip_style:
+        g.CLIP_STYLE = args.clip_style
     if args.system_prompt:
         os.environ["SMOLPAW_SYSTEM_PROMPT"] = args.system_prompt
 

@@ -209,8 +209,26 @@ def _page(text: str, offset: int = 0) -> str:
     return f"{text[offset:end]}\n[characters {offset}-{end} of {total}; {more}]"
 
 
-def _clip(text: str) -> str:
-    return text if len(text) <= MAX_OUT else text[:MAX_OUT] + f"\n... [truncated, {len(text)} chars total]"
+# How a result over MAX_OUT is cut (#123, #105): "old" keeps the start and gives only the size; "hint" also tells the model
+# how to see the rest; "headtail" keeps the start and the end of a command's output (a log's newest lines come last).
+CLIP_STYLE = "old"
+CLIP_HINT_COMMAND = "To see the part you need, narrow the command: `| tail -n 50`, `| grep WORD`, `-n 50`, `--since`, `-p err`."
+CLIP_HINT_OTHER = "To see the rest, ask for less: a narrower request, or a more specific address or query."
+
+
+def _clip(text: str, command: bool = False) -> str:
+    """Cut a result to MAX_OUT. `command` is for shell and ssh output, where the end of a log is usually what matters."""
+    if len(text) <= MAX_OUT:
+        return text
+    total = len(text)
+    if CLIP_STYLE == "old":
+        return text[:MAX_OUT] + f"\n... [truncated, {total} chars total]"
+    hint = CLIP_HINT_COMMAND if command else CLIP_HINT_OTHER
+    if CLIP_STYLE == "headtail" and command:
+        half = MAX_OUT // 2
+        return (text[:half] + f"\n... [truncated, {total} chars total: the middle {total - 2 * half} are cut, "
+                f"the start and the end are shown. {hint}]\n" + text[-half:])
+    return text[:MAX_OUT] + f"\n... [truncated, {total} chars total: only the first {MAX_OUT} are shown. {hint}]"
 
 
 def _show(label: str, text: str) -> None:
@@ -538,7 +556,7 @@ def run_shell(command: str) -> str:
         ACTIONS.append(f"shell exit {r.returncode}: {command}")
     out = f"exit code {r.returncode}\n{r.stdout}{('[stderr] ' + r.stderr) if r.stderr else ''}"
     _log("shell", command=command, read_only=bool(argv), exit=r.returncode, output=out[:LOG_OUT])
-    result = _clip(_redact(out))
+    result = _clip(_redact(out), command=True)
     _show(f"$ {command}", result)
     return result
 
@@ -626,7 +644,7 @@ def ssh_run(device: str, command: str) -> str:
     ACTIONS.append(f"ssh {device} exit {r.returncode}: {command}")
     out = f"exit code {r.returncode}\n{r.stdout}{('[stderr] ' + r.stderr) if r.stderr else ''}"
     _log("ssh", device=device, command=command, exit=r.returncode, output=out[:LOG_OUT])
-    result = _clip(_redact(out))
+    result = _clip(_redact(out), command=True)
     _show(f"ssh {device}: {command}", result)
     return result
 
