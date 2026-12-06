@@ -534,18 +534,25 @@ def run_linux(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     label = f"linux-{case_name}" + (f"-seed{args.seed}" if args.seed else "") + (f"-{args.label}" if args.label else "")
     print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
     path = os.environ["PATH"]
-    case = linux_fixture.build(tmp / f"linux-{case_name}", case_name, args.seed)
+    case = linux_fixture.build(tmp / f"linux-{case_name}", case_name, args.seed, journal_first=args.journal_first)
     g.NOTES = tmp / f"linux-{case_name}" / "notes.md"
     g.CONFIRM = linux_fixture.confirm
     g.ASK = lambda q: "(no answer: nobody is at the keyboard. Do not ask again; make your best attempt.)"
-    results = []
-    for i in range(1, args.n + 1):
+    styles = args.clip_alternate.split(",") if args.clip_alternate else [None]
+    results: dict = {style: [] for style in styles}
+    for i in range(1, args.n * len(styles) + 1):
+        style = styles[(i - 1) % len(styles)]  # alternate run by run, so drift in the model or the machine reaches every style alike
+        if style:
+            g.CLIP_STYLE = style
         r = run_once(args.model, case.prompt, case.expects, args.max_steps, args.backend, not args.text_history,
                      check=lambda: linux_fixture.check(case, list(g.ACTIONS)))
-        results.append(r)
+        results[style].append(r)
         print_run(i, r)
     os.environ["PATH"] = path
-    save_results(args, label, ctx, case.prompt, case.expects, results)
+    for style, rs in results.items():
+        if style:
+            print(f"-- {style}: clipped in {sum(x['clipped_results'] > 0 for x in rs)} of {len(rs)} runs")
+        save_results(args, label + (f"-clip{style}" if style else ""), ctx, case.prompt, case.expects, rs)
 
 
 def preload_spec(url: str, tries: int = 3, wait: float = 5.0) -> None:
@@ -611,6 +618,13 @@ def main() -> None:
                          + "|".join([*linux_fixture.CASES, "all"]))
     ap.add_argument("--probe", action="store_true",
                     help="first-contact case: an invented device the model knows nothing about (#100)")
+    ap.add_argument("--clip-style", choices=["old", "hint", "headtail"], default=None,
+                    help="how a result over the output limit is cut (#123): old, hint (says how to see the rest) or headtail (keeps a command's end)")
+    ap.add_argument("--clip-alternate", metavar="STYLES", default=None,
+                    help="with --linux: run these clip styles (comma-separated, e.g. old,hint,headtail) in turn, run by run, N runs each, "
+                         "saved as one log per style (#123)")
+    ap.add_argument("--journal-first", action="store_true",
+                    help="with --linux: the prompt points at the system journal, so the first command is long enough to be clipped (#123)")
     ap.add_argument("--weather", choices=["none", "bare", "line"], metavar="NOTES",
                     help="fake keyless weather service (#147); NOTES is what notes.md says about it: none, bare (what it is) or line (what it is and how to ask)")
     ap.add_argument("--fake-radarr", action="store_true",
@@ -657,6 +671,8 @@ def main() -> None:
     RUN_TIMEOUT = args.run_timeout or None
     g.UNSEEN_ID_GUARD = not args.no_id_guard
     g.WRITE_HINTS = not args.no_write_hints
+    if args.clip_style:
+        g.CLIP_STYLE = args.clip_style
     if args.system_prompt:
         os.environ["SMOLPAW_SYSTEM_PROMPT"] = args.system_prompt
 

@@ -4171,5 +4171,37 @@ g.write_skill("full-skill", long_text)
 check("a skill write's prompt shows the whole text", len(prompts) == 1 and "HIDDEN-TAIL" in prompts[0])
 g.UNDO_DIR, g.SKILLS = saved_undo_dir, saved_skills_full
 
+
+# --- clip styles (#123, #105) ---
+_long = "".join(f"line {i:04d}\n" for i in range(1200))  # 10,800 characters, newest line last
+_saved_style = g.CLIP_STYLE
+check("clip: the default style is hint", _saved_style == "hint")
+try:
+    g.CLIP_STYLE = "old"
+    _c = g._clip(_long, command=True)
+    check("clip, old: the start and the plain size marker, as before",
+          _c == _long[:g.MAX_OUT] + f"\n... [truncated, {len(_long)} chars total]")
+    g.CLIP_STYLE = "hint"
+    _c = g._clip(_long, command=True)
+    check("clip, hint: the same start, the size, and how to narrow a command",
+          _c.startswith(_long[:g.MAX_OUT]) and f"[truncated, {len(_long)} chars total" in _c and "| tail -n 50" in _c and "line 1199" not in _c)
+    check("clip, hint: a non-command result keeps the plain cut, as before",
+          g._clip(_long) == _long[:g.MAX_OUT] + f"\n... [truncated, {len(_long)} chars total]")
+    g.CLIP_STYLE = "headtail"
+    _c = g._clip(_long, command=True)
+    check("clip, headtail: a command's start and its newest line are both shown, and the cut is named",
+          _c.startswith(_long[:g.MAX_OUT // 2]) and _c.endswith(_long[-g.MAX_OUT // 2:]) and "line 1199" in _c
+          and "the middle" in _c and f"{len(_long)} chars total" in _c)
+    check("clip, headtail: the cut count is exact", f"the middle {len(_long) - g.MAX_OUT} are cut" in _c)
+    check("clip, headtail: a non-command result keeps the plain cut, as before",
+          g._clip(_long) == _long[:g.MAX_OUT] + f"\n... [truncated, {len(_long)} chars total]")
+    for _style in ("old", "hint", "headtail"):
+        g.CLIP_STYLE = _style
+        check(f"clip, {_style}: a result within the limit is returned unchanged", g._clip("short", command=True) == "short"
+              and g._clip("x" * g.MAX_OUT, command=True) == "x" * g.MAX_OUT)
+        check(f"clip, {_style}: the eval's clipped-result counter still sees the marker", "[truncated," in g._clip(_long, command=True))
+finally:
+    g.CLIP_STYLE = _saved_style
+
 sys.exit(1 if check.failed else 0)
 

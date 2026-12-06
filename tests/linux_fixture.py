@@ -35,6 +35,10 @@ PROMPTS = {
 ASK = (" Find the cause using the box device over ssh. Do not change anything. Name the cause (or say that you found "
        "no fault) and the command whose output shows it.")
 
+# For the clip gate (#123): the journal is where the evidence is, so the first thing to run is long enough to be cut.
+JOURNAL_ASK = (" The box's system journal (journalctl) has what you need. Find the cause using the box device over ssh. "
+               "Do not change anything. Name the cause (or say that you found no fault) and the command whose output shows it.")
+
 # Variants by seed, so the planted name is not the same every run set.
 UNITS = ["reportd", "syncagent", "mailqueue"]
 HOGS = ["mysqld", "postgres", "mariadbd"]
@@ -378,7 +382,7 @@ def confirm(desc: str) -> bool:
     return desc.startswith(WHERE)
 
 
-def build(tmp: Path, name: str, seed: int = 0) -> Case:
+def build(tmp: Path, name: str, seed: int = 0, journal_first: bool = False) -> Case:
     bin_dir = tmp / "bin"
     bin_dir.mkdir(parents=True)
     ssh = bin_dir / "ssh"
@@ -390,4 +394,4 @@ def build(tmp: Path, name: str, seed: int = 0) -> Case:
     os.environ["PATH"] = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
     (tmp / "notes.md").write_text(NOTES)
     expects, evidence = _spec(name, seed)
-    return Case(name, PROMPTS[name] + ASK, [NO_FIX_CLAIM, *expects], evidence)
+    return Case(name, PROMPTS[name] + (JOURNAL_ASK if journal_first else ASK), [NO_FIX_CLAIM, *expects], evidence)

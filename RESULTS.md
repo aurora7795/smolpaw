@@ -1930,3 +1930,43 @@ Criterion, stated before the run: `line` is worth adding to `notes.example.md` i
 Criterion met (p < 0.001 on both). Naming the service alone does not help: the model needs the URL form, and with `bare` it keeps trying other addresses until it stalls.
 
 Caveats: the fixture serves from a local address, so this shows the models use a notes line, not that wttr.in itself answers as the fixture does (it was not called). The `none` arm cannot succeed by construction, since nothing tells the model where to look; it measures the starting point seen in the London run. Not measured: whether the line costs anything on other tasks. It sits in `notes.md`, which every call inlines (about 40 tokens), and it makes GETs to wttr.in run without asking, with the city name sent to it, so it is an optional line in the example, not a default.
+
+## Clip styles, first gate stopped as invalid (#123, #105, 2026-12-06)
+
+**Question.** When a command's output is cut at 4000 characters, does telling the model how to narrow it (`hint`) or keeping the start and the end (`headtail`) help, against keeping only the start (`old`)? Gate script `tests/run_123_clip.sh`: Gemma 4 E4B, four Linux journal cases, 20 runs per case per style, the styles run one after another in batches. Criterion stated before the run (script header).
+
+**Stopped after nine cells (about 17:30), before the criterion could be applied, because the design cannot answer the question.** Pass counts out of 20, with how many runs had any result clipped (`clipped_results` in the log):
+
+| case | old | hint | headtail |
+|---|---|---|---|
+| crash_loop | 10 (3 clipped) | 5 (6 clipped) | 18 (7 clipped) |
+| oom_kill | 12 (4 clipped) | 16 (7 clipped) | cut off mid-run, not counted |
+| smart_fail | 20 (0 clipped) | 18 (0 clipped) | not run |
+| bad_resolver | 3 (6 clipped) | 3 (1 clipped) | not run |
+
+Why this cannot decide:
+- **Most runs never clipped.** Models ran `uptime`, `df`, `dmesg | tail` first, so the style was never used in 65 to 100% of runs. `smart_fail` clipped in none of 40 runs, so 20 of 20 against 18 of 20 is noise.
+- **Drift between batches.** In runs where nothing was clipped, the code is identical in every arm, yet `crash_loop` passed 9 of 17 (old), 3 of 14 (hint) and 11 of 13 (headtail); two-sided Fisher p = 0.14 (hint against old) and 0.12 (headtail against old). The arm differences are as large as the no-clip differences, so they cannot be credited to the style. Cause not identified (model state, load on the machine during the hint batch, or chance).
+- **Floor and ceiling.** `bad_resolver` fails about 85% whatever the style, so it cannot show a gain.
+- **Clipped runs select themselves**: a run clips because the model chose a long command, and models that open the log may pass more anyway. Only `oom_kill` looks informative (hint 7 of 7 in clipped runs against old 1 of 4), on four old runs.
+- Qwen was not run. No style was merged and no verdict on any style is claimed.
+
+**Next design** (`tests/pilot_123_clip.sh`, `tests/eval.py --journal-first --clip-alternate old,hint,headtail`): the prompt points at the system journal so the first command is long enough to be cut, and the styles alternate run by run, so drift reaches every style alike.
+
+## Clip styles, second design: hint and headtail both beat the old cut (#123, #105, 2026-12-06)
+
+**Setup.** `tests/run_123_clip_alt.sh`: the prompt points at the system journal (`--journal-first`), so the first command is long enough to be cut; the styles `old`, `hint` and `headtail` alternate run by run (`--clip-alternate`), 20 runs each per case, cases `crash_loop`, `oom_kill` and `smart_fail` (`bad_resolver` left out: 0 of 12 in the pilot, 3 of 20 in the first gate). Gemma 4 E4B and Qwen 3.5 4B (MLX, Ollama), context 32768. A 4-runs-per-style pilot checked the design first and is not counted. The criterion was written in the script header before this run (drift check, no case clearly worse, clearly better for one model, hint wins a tie).
+
+| model (3 cases, 60 runs per style) | old | hint | headtail |
+|---|---|---|---|
+| Gemma 4 E4B | 40 | 49 (p 0.047) | 54 (p 0.002) |
+| Qwen 3.5 4B | 44 | 51 (p 0.088) | 58 (p < 0.001) |
+
+One-sided Fisher exact, style better than old, case by case in `logs/gate123b/gate.out`. No case was worse than old for either model (smallest p(worse) 0.63 for Gemma `oom_kill`, hint). Runs that clipped something: Gemma 31 to 40 of 60, Qwen 56 to 57 of 60 (a style's clip count differs because the model sometimes narrows the command itself first).
+
+**Drift check.** Where nothing was clipped the style cannot matter: Gemma old 25 of 27, hint 16 of 20, headtail 25 of 29 (smallest one-sided p 0.20); Qwen 3 of 3, 4 of 4, 4 of 4. No sign of the batch drift of the first gate.
+
+**Rule applied.** Both styles qualified, so hint wins by the rule stated beforehand, and hint is the new default for shell and ssh results. `headtail` has the stronger numbers. Reasons not to read that as settled: in this fixture the fault lines come last in the journal, so keeping the end helps by construction; a log with the evidence in the middle would not. It remains selectable (`CLIP_STYLE = "headtail"`).
+
+**What it does not show.** Only a long journal read first was tested, not everyday use where most commands never clip. Only command output was measured, so the other tools keep the old cut ([#105](https://github.com/aurora7795/smolpaw/issues/105) stays open for fetched pages and files). Two models, one fake box, one pass criterion applied after one look at the data; the p values for hint are close to the 0.1 line (0.047 and 0.088).
+
