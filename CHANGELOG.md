@@ -11,6 +11,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - `tests/screen_model.py` prints and saves a speed estimate once a model has loaded (load time, first token of SmolPaw's first call, decode tok/s; one sample each), so models that fail the screen get speed figures too. It never affects pass or fail.
 
 ### Changed
+- Tested "(the path, not the id)" on path fields in the hint (#159) at 40 runs per model per arm on the hard fake Radarr: Gemma 36→38/40, Qwen 12→13/40, not beyond noise, so not merged (RESULTS.md).
 - Durations of a minute or more are shown as hours, minutes and seconds (`2m 05s`, `1h 02m 03s`) in the web page's working line, Recent runs and timeout lines, the terminal's waiting counter and step footer, and exported findings.
 
 ### Security
