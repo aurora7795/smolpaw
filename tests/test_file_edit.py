@@ -51,7 +51,7 @@ undo = lambda: sorted(g.UNDO_DIR.glob("*")) if g.UNDO_DIR.exists() else []  # no
 
 check("a missing memory.md reads as empty", file_edit.read("memory") == ("", None))
 check("a missing skill is an error", file_edit.read("skill", "movies")[1] == "no such skill")
-for kind, name, why in [("notes", "", "notes.md is not editable"), ("skill", "../x", "a path"), ("skill", "a/b", "a slash"),
+for kind, name, why in [("skill", "../x", "a path"), ("skill", "a/b", "a slash"),
                         ("skill", "A", "uppercase"), ("skill", "x.md", "an extension"), ("skill", "", "empty"),
                         ("skill", "x" * 65, "too long"), ("skill", None, "none"), ("skill", 7, "not a string"),
                         ("secrets", "x", "unknown kind")]:
@@ -143,9 +143,9 @@ def call(path: str, body: dict | None = None, tok: str | None = token) -> tuple[
 skill.write_text("one\n")
 code, data = call("/api/file_text?kind=skill&name=movies")
 check("GET /api/file_text returns the full text and whether a copy exists",
-      code == 200 and data == {"text": "one\n", "restorable": file_edit.can_restore("skill", "movies")})
+      code == 200 and data == {"text": "one\n", "restorable": file_edit.can_restore("skill", "movies"), "local": True})
 check("GET /api/file_text for a bad name is a 404", call("/api/file_text?kind=skill&name=..%2Fx")[0] == 404
-      and call("/api/file_text?kind=notes")[0] == 404)
+      and call("/api/file_text?kind=secrets")[0] == 404)
 code, data = call("/api/file_save", {"kind": "skill", "name": "movies", "text": "two"})
 check("POST /api/file_save saves", code == 200 and data == {"ok": True, "masked": False} and skill.read_text() == "two\n")
 check("a refused save is a 400 with a reason", call("/api/file_save", {"kind": "skill", "name": "movies", "text": "[REDACTED]"})[0] == 400
@@ -175,7 +175,7 @@ srv.shutdown()
 
 page = web.PAGE
 check("the page has edit controls and no longer calls every file read-only",
-      "openEditor" in page and "Files (read-only)" not in page and "notes.md, read-only" in page)
+      "openEditor" in page and "Files (read-only)" not in page and "openNotesEditor" in page)
 check("the page keeps an open editor from being rebuilt by the refresh", "if (editingFile) return;" in page)
 check("the editor loads the full text, not the clipped view", '"/api/file_text?kind="' in page)
 
