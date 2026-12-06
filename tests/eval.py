@@ -529,6 +529,25 @@ def run_linux(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     save_results(args, label, ctx, case.prompt, case.expects, results)
 
 
+def preload_spec(url: str, tries: int = 3, wait: float = 5.0) -> None:
+    """Fetch the public API spec once and hand it to openapi_search, so no run depends on the download (#160).
+
+    Stops the eval when it cannot be had: failed lookups would otherwise be counted as model failures."""
+    error = ""
+    for attempt in range(tries):
+        try:
+            spec = requests.get(url, timeout=30).json()
+            if isinstance(spec, dict) and "paths" in spec:
+                g._SPECS[url] = spec
+                return
+            error = "no 'paths' key"
+        except (requests.RequestException, ValueError) as exc:
+            error = type(exc).__name__
+        if attempt < tries - 1:
+            time.sleep(wait)
+    sys.exit(f"ERROR: could not load the API spec at {url} ({error}); no runs were started")
+
+
 def main() -> None:
     global MAX_TOKENS, RUN_TIMEOUT
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -621,6 +640,8 @@ def main() -> None:
         os.environ["SMOLPAW_SYSTEM_PROMPT"] = args.system_prompt
 
     load_env()
+    if args.noted_url:
+        preload_spec(args.noted_url)
     tmp = Path(tempfile.mkdtemp())
     server = None
     prompt, expects = args.prompt, args.expect

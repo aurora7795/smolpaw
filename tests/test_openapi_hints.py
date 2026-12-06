@@ -102,5 +102,32 @@ try:
 finally:
     srv.terminate()
 
+
+# the eval loads a public spec once, and stops when it cannot (#160)
+class _Reply:
+    def json(self):
+        return spec({"vaultPath": {}})
+
+
+real_get = ev.requests.get
+ev.requests.get = lambda url, timeout: _Reply()
+ev.preload_spec("http://spec.test/a.json")
+ev.requests.get = real_get
+check("a preloaded spec is searched without another download", "vaultPath <-" in g.openapi_search("http://spec.test/a.json", "things"))
+
+
+def _down(url, timeout):
+    raise requests.ConnectionError("down")
+
+
+ev.requests.get = _down
+try:
+    ev.preload_spec("http://spec.test/b.json", wait=0)
+    stopped = ""
+except SystemExit as exc:
+    stopped = str(exc)
+ev.requests.get = real_get
+check("a spec that cannot be loaded stops the eval", "no runs were started" in stopped and "http://spec.test/b.json" not in g._SPECS)
+
 print(f"\n{failed} failed")
 sys.exit(1 if failed else 0)
