@@ -850,7 +850,8 @@ def _files_payload() -> dict:
                         continue
     except OSError:
         pass
-    restorable = (["memory"] if file_edit.can_restore("memory") else []) + [
+    restorable = (["memory"] if file_edit.can_restore("memory") else []) + (
+        ["notes"] if file_edit.can_restore("notes") else []) + [
         f"skill:{x['name']}" for x in skills if file_edit.can_restore("skill", x["name"])]
     return {
         "notes": read_safe(g.NOTES),
@@ -912,6 +913,18 @@ def _schedules_error() -> str:
         return ""
     except Exception as e:
         return g._redact(str(e))[:500]
+
+
+LOOPBACK = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
+PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "x-forwarded-host", "x-forwarded-proto")
+
+
+def is_local_request(client_ip: str, headers) -> bool:
+    """True only for a request from the Mac itself: a loopback address and no sign of a proxy in front.
+
+    A reverse proxy or tunnel on this Mac connects from 127.0.0.1 whoever is behind it, so a request carrying a proxy
+    header is treated as remote. A proxy that strips its headers cannot be told apart; the README says so (#98)."""
+    return client_ip in LOOPBACK and not any(headers.get(h) for h in PROXY_HEADERS)
 
 
 def make_handler(token: str, approvals: Approvals, session: Session | None, info: dict):
@@ -990,7 +1003,8 @@ def make_handler(token: str, approvals: Approvals, session: Session | None, info
                 text, err = file_edit.read(kind, name)
                 if err:
                     return self._send(404, {"error": err})
-                return self._send(200, {"text": text, "restorable": file_edit.can_restore(kind, name)})
+                return self._send(200, {"text": text, "restorable": file_edit.can_restore(kind, name),
+                                        "local": is_local_request(self.client_address[0], self.headers)})
             if path == "/api/secrets":
                 return self._send(200, {"names": secret_store.names()})  # names only, never values
             if path == "/api/runs":
@@ -1085,14 +1099,22 @@ def make_handler(token: str, approvals: Approvals, session: Session | None, info
             if path == "/api/stop" and session:
                 session.stop()
                 return self._send(200, {"ok": True})
-            if path in ("/api/file_save", "/api/skill_delete", "/api/file_restore"):
+            if path in ("/api/file_save", "/api/skill_delete", "/api/file_restore", "/api/notes_preview", "/api/notes_save"):
                 if session and session.status == "running":  # a run reads these files; wait for it, as Settings does
                     return self._send(409, {"error": "a run is active; try again when it finishes"})
+                local = is_local_request(self.client_address[0], self.headers)
+                if path == "/api/notes_preview":
+                    err, preview = file_edit.notes_preview(body.get("text"), local)
+                    return self._send(400, {"error": err}) if err else self._send(200, {**preview, "local": local})
+                if path == "/api/notes_save":
+                    err, masked = file_edit.notes_save(body.get("text"), body.get("token"), local)
+                    return self._send(403 if err == file_edit.LOCAL_ONLY else 400, {"error": err}) if err else self._send(
+                        200, {"ok": True, "masked": masked})
                 if path == "/api/file_save":
                     err, masked = file_edit.save(body.get("kind"), body.get("name"), body.get("text"))
                     return self._send(400 if err else 200, {"error": err} if err else {"ok": True, "masked": masked})
                 err = (file_edit.delete_skill(body.get("name")) if path == "/api/skill_delete"
-                       else file_edit.restore(body.get("kind"), body.get("name")))
+                       else file_edit.restore(body.get("kind"), body.get("name"), local))
                 return self._send(400 if err else 200, {"error": err} if err else {"ok": True})
             if path == "/api/secret_set":
                 err = secret_store.set_secret(body.get("name"), body.get("value"))
@@ -1436,7 +1458,8 @@ main { display:flex; flex-direction:column; min-height:100vh; padding:0 16px; ma
   <div class="filesec">
     <h2>Files</h2>
     <div class="meta" id="fmsg" hidden></div>
-    <details class="sub"><summary>Notes (notes.md, read-only)</summary><pre id="fnotes">(empty)</pre></details>
+    <details class="sub"><summary>Notes (notes.md)</summary><pre id="fnotes">(empty)</pre>
+      <div id="fnotesact"></div></details>
     <details class="sub"><summary>Skills (skills/)</summary><div id="fskills"><pre>(none)</pre></div>
       <div id="fskillnew"></div></details>
     <details class="sub"><summary>Memory (memory.md)</summary><pre id="fmemory">(empty)</pre>
@@ -1595,6 +1618,88 @@ async function openEditor(box, kind, name, isNew) {
   if (row2.firstChild) box.appendChild(row2);
   box.appendChild(msg);
 }
+async function openNotesEditor(box) {
+  if (editingFile) return;
+  const res = await api("/api/file_text?kind=notes");
+  if (res.error) { fileMsg(res.error, true); return; }
+  editingFile = true;
+  fileMsg("");
+  $("fnotes").hidden = true;
+  clearNode(box);
+  const hint = document.createElement("div");
+  hint.className = "meta";
+  hint.textContent = "notes.md is pasted into every model call and decides which hosts get your keys and what runs without asking. Saving shows the change first. Adding or changing a service, device, key or read-only mark can only be saved from this page opened on the Mac itself.";
+  box.appendChild(hint);
+  const ta = document.createElement("textarea");
+  ta.value = res.text; ta.spellcheck = false;
+  ta.style.minHeight = "220px"; ta.style.fontFamily = "ui-monospace, Menlo, monospace"; ta.style.fontSize = "13px";
+  box.appendChild(ta);
+  const out = document.createElement("div");
+  const msg = document.createElement("div");
+  msg.className = "meta"; msg.style.marginTop = "6px";
+  const row = document.createElement("div");
+  row.className = "row";
+  const showDiff = (p) => {
+    clearNode(out);
+    const pre = document.createElement("pre");
+    for (const line of p.diff) {
+      const span = document.createElement("span");
+      span.textContent = line + "\\n";
+      if (line.startsWith("+") && !line.startsWith("+++")) span.style.color = "var(--yes)";
+      else if (line.startsWith("-") && !line.startsWith("---")) span.style.color = "var(--no)";
+      pre.appendChild(span);
+    }
+    out.appendChild(pre);
+    if (p.masked) { const m = document.createElement("div"); m.className = "meta"; m.textContent = "A secret in the text will be masked when saved."; out.appendChild(m); }
+    if (p.sensitive.length) {
+      const w = document.createElement("div");
+      w.className = "meta"; w.style.color = "var(--no)";
+      w.textContent = "This adds or changes: " + p.sensitive.join("  |  ");
+      out.appendChild(w);
+    }
+    const r2 = document.createElement("div");
+    r2.className = "row";
+    if (p.needs_local) {
+      const w2 = document.createElement("div");
+      w2.className = "meta"; w2.style.color = "var(--no)";
+      w2.textContent = "This can only be saved from this page opened on the Mac itself (127.0.0.1). You can still edit it here and save it there.";
+      out.appendChild(w2);
+    } else {
+      const yes = actionButton("Yes, save", async () => {
+        const r = await api("/api/notes_save", {text: ta.value, token: p.token});
+        if (r.error) { msg.style.color = "var(--no)"; msg.textContent = r.error; return; }
+        editingFile = false; filesKey = ""; await loadFiles(); fileMsg(r.masked ? "Saved. A secret in the text was masked." : "Saved.", false, {kind: "notes", name: ""});
+      }, "");
+      yes.style.flex = "1";
+      r2.appendChild(yes);
+    }
+    r2.appendChild(actionButton("No, keep editing", () => clearNode(out)));
+    out.appendChild(r2);
+  };
+  const review = actionButton("Review changes", async () => {
+    const p = await api("/api/notes_preview", {text: ta.value});
+    if (p.error) { msg.style.color = "var(--no)"; msg.textContent = p.error; clearNode(out); return; }
+    msg.textContent = "";
+    if (!p.changed) { clearNode(out); msg.style.color = ""; msg.textContent = "No change."; return; }
+    showDiff(p);
+  }, "");
+  review.style.flex = "1";
+  row.appendChild(review);
+  row.appendChild(actionButton("Cancel", () => { $("fnotes").hidden = false; closeEditor(); }));
+  box.appendChild(row);
+  if (res.restorable) {
+    const row2 = document.createElement("div");
+    row2.className = "row";
+    row2.appendChild(actionButton("Restore previous", async () => {
+      const r = await api("/api/file_restore", {kind: "notes", name: ""});
+      if (r.error) { msg.style.color = "var(--no)"; msg.textContent = r.error; return; }
+      editingFile = false; filesKey = ""; await loadFiles(); fileMsg("Restored the previous version.");
+    }));
+    box.appendChild(row2);
+  }
+  box.appendChild(out);
+  box.appendChild(msg);
+}
 async function loadFiles() {
   if (editingFile) return;
   try {
@@ -1603,6 +1708,13 @@ async function loadFiles() {
     if (key === filesKey) return;
     filesKey = key;
     $("fnotes").textContent = data.notes || "(empty)";
+    $("fnotes").hidden = false;
+    const notesBox = $("fnotesact");
+    clearNode(notesBox);
+    const notesRow = document.createElement("div");
+    notesRow.className = "row";
+    notesRow.appendChild(actionButton("Edit", () => openNotesEditor(notesBox)));
+    notesBox.appendChild(notesRow);
     $("fmemory").textContent = data.memory || "(empty)";
     $("fmemory").hidden = false;
     const memBox = $("fmemoryact");

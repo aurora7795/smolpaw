@@ -32,6 +32,7 @@ from typing import Any, Callable
 from urllib.parse import parse_qsl, urljoin, urlparse
 
 import requests
+import remote_readonly
 import secret_store
 from smolagents import tool
 
@@ -586,6 +587,8 @@ def devices() -> dict[str, dict]:
             dev["pass_env"] = opts["pass_env"]
         if re.fullmatch(r"\d{1,5}", opts.get("port", "")) and 0 < int(opts["port"]) < 65536:
             dev["port"] = opts["port"]
+        if opts.get("readonly") == "diag":  # the opt-in to remote_readonly's list (#122); any other value is ignored
+            dev["readonly"] = True
         found[m.group(1)] = dev
     return found
 
@@ -623,8 +626,10 @@ def ssh_run(device: str, command: str) -> str:
     if pass_env and not shutil.which("sshpass"):
         return "ERROR: sshpass is not installed, so a password login cannot run. Tell the user."
     where = f"{dev['user']}@{dev['host']}"
-    # Every command asks, whatever it is: what runs on the device is opaque from here.
-    if not _approved(f"Run on {device} ({where}) over ssh:\n  {command}"):
+    # Every command asks, whatever it is: what runs on the device is opaque from here. The one exception is a device
+    # marked `readonly=diag` and a command that matches remote_readonly's fixed forms (#122).
+    read_only = bool(dev.get("readonly")) and remote_readonly.is_read_only(command)
+    if not read_only and not _approved(f"Run on {device} ({where}) over ssh:\n  {command}"):
         return _declined()
     # argv, never a shell: only the remote side interprets `command`. The password reaches sshpass through the
     # child's environment, so it is on no command line and in no prompt or log.
@@ -636,14 +641,17 @@ def ssh_run(device: str, command: str) -> str:
     try:
         r = subprocess.run(argv, capture_output=True, text=True, timeout=SSH_TIMEOUT, env=env, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        ACTIONS.append(f"ssh timed out, outcome unknown: {device}: {command}")
-        return f"ERROR: no result after {SSH_TIMEOUT}s. If the command changes anything, its outcome is unknown."
+        if not read_only:
+            ACTIONS.append(f"ssh timed out, outcome unknown: {device}: {command}")
+        return f"ERROR: no result after {SSH_TIMEOUT}s." + ("" if read_only else " If the command changes anything, its outcome is unknown.")
     except OSError as exc:
-        ACTIONS.append(f"ssh could not run, outcome unknown: {device}: {command}")
+        if not read_only:
+            ACTIONS.append(f"ssh could not run, outcome unknown: {device}: {command}")
         return f"ERROR: could not run ssh ({exc})."
-    ACTIONS.append(f"ssh {device} exit {r.returncode}: {command}")
+    if not read_only:
+        ACTIONS.append(f"ssh {device} exit {r.returncode}: {command}")
     out = f"exit code {r.returncode}\n{r.stdout}{('[stderr] ' + r.stderr) if r.stderr else ''}"
-    _log("ssh", device=device, command=command, exit=r.returncode, output=out[:LOG_OUT])
+    _log("ssh", device=device, command=command, exit=r.returncode, output=out[:LOG_OUT], read_only=read_only)
     result = _clip(_redact(out), command=True)
     _show(f"ssh {device}: {command}", result)
     return result

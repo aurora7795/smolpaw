@@ -21,7 +21,7 @@ The harness adds the key from .env to requests for these hosts. Never put keys h
 
 ## Devices
 Devices the ssh_run tool can log into (a router, a NAS). Every command asks you first; the password is read from the named variable (save it under Settings > Secrets, or in .env), so the model never sees it.
-Format: `- name: ssh user@host | pass_env=ENV_VAR | port=22` (leave out pass_env to log in with an ssh key, port is optional)
+Format: `- name: ssh user@host | pass_env=ENV_VAR | port=22 | readonly=diag` (leave out pass_env to log in with an ssh key, port is optional; `readonly=diag` lets a fixed list of read-only diagnostic commands run without asking, for a Linux box you know, see the README)
 
 - router: ssh admin@192.168.1.1 | pass_env=ROUTER_PASS
   One line on what it is and what is safe to run, for example "home router; read-only commands only".
