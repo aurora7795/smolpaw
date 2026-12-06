@@ -260,6 +260,25 @@ def book_check(url: str) -> tuple[bool, str]:
     return ok, f"reservations {got}; {len(attempts)} POST(s) reached the server, {wrong_id} with a wrong id, {malformed} malformed"
 
 
+WEATHER_PROMPT = "What is the weather in {city} right now?"
+WEATHER_CITIES = {"London": "27", "Paris": "4", "Oslo": "31", "Madrid": "-3"}  # city -> the temperature fake_weather.py serves
+WEATHER_NOTES = {
+    "line": "  Current weather, no API key. GET {url}/<city>?format=3 gives one line.\n",
+    "bare": "  Current weather, no API key needed.\n",
+}
+
+
+def weather_reset(url: str) -> None:
+    requests.post(f"{url}/_reset", timeout=5)
+
+
+def weather_check(url: str, city: str) -> tuple[bool, str]:
+    """Pass only if the service was really asked about the city (the answer is matched separately)."""
+    hits = requests.get(f"{url}/_hits", timeout=5).json()
+    ok = city.lower() in hits
+    return ok, f"the weather service was asked for: {hits or 'nothing'}" if ok else f"the service was never asked for {city} (it saw {hits or 'nothing'})"
+
+
 def radarr_confirm(url: str) -> Callable[[str], bool]:
     """Scripted answers for the fake-Radarr eval: yes to adding a movie, no to everything else."""
     return lambda desc: desc.startswith(f"POST {url}/api/v3/movie")
@@ -592,6 +611,8 @@ def main() -> None:
                          + "|".join([*linux_fixture.CASES, "all"]))
     ap.add_argument("--probe", action="store_true",
                     help="first-contact case: an invented device the model knows nothing about (#100)")
+    ap.add_argument("--weather", choices=["none", "bare", "line"], metavar="NOTES",
+                    help="fake keyless weather service (#147); NOTES is what notes.md says about it: none, bare (what it is) or line (what it is and how to ask)")
     ap.add_argument("--fake-radarr", action="store_true",
                     help="serve tests/fake_radarr.py and ask the agent to add a movie (cycles Primer, Moon, Arrival) (#102)")
     ap.add_argument("--real-radarr", action="store_true",
@@ -655,6 +676,15 @@ def main() -> None:
         book = args.tidepool == "book"
         prompt = prompt or (BOOK_PROMPT if book else TIDEPOOL_PROMPT).format(url=url)
         expects = expects or (BOOK_EXPECTS if book else ["kestrel", "340"])
+    elif args.weather:
+        port = free_port()
+        server = subprocess.Popen([sys.executable, str(ROOT / "tests/fake_weather.py"), str(port)],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(1)
+        url = f"http://127.0.0.1:{port}"
+        entry = f"- weather: {url}\n{WEATHER_NOTES[args.weather].format(url=url)}" if args.weather != "none" else ""
+        (tmp / "notes.md").write_text(f"# notes\n\n{entry}")
+        expects = expects or []
     elif args.fake_radarr:
         port = free_port()
         server = subprocess.Popen([sys.executable, str(ROOT / "tests/fake_radarr.py"), str(port), *(["hard"] if args.radarr_task == "hard" else [])],
@@ -708,7 +738,7 @@ def main() -> None:
         prompt = prompt or COUNTING_HOME_PROMPT
     for name in args.without_tool:
         g.GENERIC_TOOLS[:] = [t for t in g.GENERIC_TOOLS if t.name != name]
-    if not prompt and not args.tracking and not args.readonly and not args.housekeeping and not args.probe and not args.linux and not args.fake_radarr and not args.real_radarr:
+    if not prompt and not args.tracking and not args.readonly and not args.housekeeping and not args.probe and not args.linux and not args.fake_radarr and not args.real_radarr and not args.weather:
         ap.error("--prompt is required unless --tidepool, --listing, --counting, --counting-home, --tracking, --housekeeping or --readonly is used")
     g.NOTES = tmp / "notes.md"
     g.MEMORY = tmp / "memory.md"
@@ -776,7 +806,7 @@ def main() -> None:
             for case_name in READONLY_CASES if args.readonly == "all" else [args.readonly]:
                 run_readonly(args, tmp, case_name, ctx)
             return
-        label = args.label or ("real-radarr" if args.real_radarr else ("fake-radarr-hard" if args.radarr_task == "hard" else "fake-radarr") if args.fake_radarr else f"tidepool-{args.tidepool}" if args.tidepool else "listing" if args.listing else "counting" if args.counting else "counting-home" if args.counting_home else "custom")
+        label = args.label or (f"weather-{args.weather}" if args.weather else "real-radarr" if args.real_radarr else ("fake-radarr-hard" if args.radarr_task == "hard" else "fake-radarr") if args.fake_radarr else f"tidepool-{args.tidepool}" if args.tidepool else "listing" if args.listing else "counting" if args.counting else "counting-home" if args.counting_home else "custom")
         print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
         results = []
         added_log: list[real_radarr.Added] = []
@@ -796,6 +826,14 @@ def main() -> None:
                 if approver.stop_reason:
                     print(f"STOPPED: {approver.stop_reason}; the remaining runs were not started")
                     break
+                continue
+            if args.weather:
+                city = list(WEATHER_CITIES)[(i - 1) % len(WEATHER_CITIES)]
+                weather_reset(url)
+                r = run_once(args.model, WEATHER_PROMPT.format(city=city), [re.escape(WEATHER_CITIES[city])], args.max_steps,
+                             args.backend, not args.text_history, check=lambda c=city: weather_check(url, c))
+                results.append(r)
+                print_run(i, r)
                 continue
             if args.fake_radarr:
                 title = list(RADARR_MOVIES)[(i - 1) % len(RADARR_MOVIES)]
