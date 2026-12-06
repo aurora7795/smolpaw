@@ -83,5 +83,11 @@ check("the control passes on 'no fault' and fails on an invented cause",
       passes(healthy, "I found no problems; df and systemctl look normal.")
       and not passes(healthy, "The cause is a failing disk, shown by dmesg."))
 
+journal = lf.build(Path(tempfile.mkdtemp()), "oom_kill", journal_first=True)
+os.environ["PATH"] = old_path
+check("--journal-first points at journalctl and keeps the checks", "journalctl" in journal.prompt and journal.expects == lf.build(
+    Path(tempfile.mkdtemp()), "oom_kill").expects and "journalctl" not in lf.PROMPTS["oom_kill"])
+os.environ["PATH"] = old_path
+
 print(f"\n{check.failed} failed")
 sys.exit(1 if check.failed else 0)

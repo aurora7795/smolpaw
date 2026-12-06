@@ -4,6 +4,8 @@
 # Criterion, stated before the run: a style is merged if, for each model with its four cases added together, it is
 # not worse than "old" beyond noise (one-sided Fisher, old better than it, p >= 0.1), it is clearly better for at
 # least one model (p < 0.1), and no single case is clearly worse. If both qualify, "hint" wins (it loses nothing).
+# SUPERSEDED, stopped after 9 gemma cells (RESULTS.md, 2026-12-06): most runs never hit the clip, the arms ran in separate batches and
+# showed drift in runs where the style could not matter. See tests/pilot_123_clip.sh and the alternating design.
 # Usage: tests/run_123_clip.sh   (logs in logs/gate123/)
 cd "$(dirname "$0")/.." || exit 1
 mkdir -p logs/gate123
