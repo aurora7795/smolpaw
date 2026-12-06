@@ -116,7 +116,7 @@ By default a listed service is read without asking, in unattended runs too, so "
 
 #### Devices (ssh)
 ```
-- name: ssh user@host | pass_env=ENV_VAR | port=22
+- name: ssh user@host | pass_env=ENV_VAR | port=22 | readonly=diag
   A one-line description.
 ```
 
@@ -124,7 +124,9 @@ A device line gives the model an `ssh_run(device, command)` tool, offered only w
 
 The tool's description tells the model to start with `uname -a`, then `help`, when it does not know what a device runs; on an invented device whose usual commands are missing this took Qwen 3.5 9B from 0 of 10 to 5 of 5 and Gemma 4 E4B from 0 of 10 to 2 of 5 (see RESULTS.md). Describing the device in `notes.md` (its system and the commands that work) is still the most reliable help.
 
-**Every `ssh_run` command asks `[y/N]` first**, showing the device, the login name and the command, because what a command does on the other side cannot be checked from here (no read-only shortcut). So a scheduled run cannot use it: with nobody to ask, the command is declined and listed under Needs approval. One try of 60 seconds at most. The model's request never needs to mention a password, which matters because small models often refuse when it does: with Gemma 4 E4B, 6 of 6 runs asked to run a command on the router, including 3 of 3 for the wording "use router_pass in your secrets to login to my router", which it had refused outright before (informal, n=3 per wording, commands auto-declined).
+**Every `ssh_run` command asks `[y/N]` first**, showing the device, the login name and the command, because what a command does on the other side cannot be checked from here. So a scheduled run cannot use it: with nobody to ask, the command is declined and listed under Needs approval.
+
+**Read-only diagnostics without asking (`readonly=diag`, #122).** Add `| readonly=diag` to a device line and a fixed list of diagnostic commands (`uptime`, `df`, `free`, `ps aux`, `systemctl status|--failed|list-units|is-active`, `journalctl` with `-u -p -n -b -k --since --until`, `dmesg -T`, `smartctl -H|-a|-A`, `ip a|route`, `ss -tulpn`, `nslookup`, `dig`, `ping -c`, `top -bn1`, `du`, and `cat` of a few system files such as `/etc/resolv.conf`) run without asking, in chats and in unattended runs. Off by default; any value other than `diag` is ignored. The whole command line is matched token by token against one allowed form per command ([remote_readonly.py](remote_readonly.py)); anything else asks as before, and in an unattended run is declined. Nothing outside the list gets through, whatever it is: quotes, `;`, `&&`, `$()`, backticks, redirects, globs, `sudo`, environment assignments and all but one pipe into `tail`, `head`, `grep`, `wc`, `sort` or `uniq` are refused. Left out on purpose: `journalctl --vacuum-*`, `--rotate`, `--flush` and `-f`, `dmesg -c`, `-C`, `-n` and `-w`, `smartctl -t` and `-s`, `systemctl` with any verb that changes state and `systemctl show`, `ip` verbs other than viewing, `ss -K`, `cat` of any other file, and bare `top` or `ping`. This is a list of forms known not to write, not a guarantee about the device: a device that wraps one of these names in something else (a router with its own `show`, an alias) is not covered, so mark only a Linux box you know. These commands are not counted as changes in the `[Harness says]` report, and the run log marks them `read_only`. One try of 60 seconds at most. The model's request never needs to mention a password, which matters because small models often refuse when it does: with Gemma 4 E4B, 6 of 6 runs asked to run a command on the router, including 3 of 3 for the wording "use router_pass in your secrets to login to my router", which it had refused outright before (informal, n=3 per wording, commands auto-declined).
 
 ## Run
 
@@ -220,7 +222,7 @@ The Recent runs list can optionally show a model-written one-sentence summary (a
 | Reading outside `workspace/` and `skills/` | Ask first. |
 | Writing any file or skill | Ask first, showing the whole text. Prompts are never cut, so a long one means scrolling. |
 | `.env` files | Never readable or writable by the file tools. |
-| `ssh_run` (a device in `notes.md`) | Always asks first; see [Devices (ssh)](#devices-ssh). |
+| `ssh_run` (a device in `notes.md`) | Always asks first; only a device marked `readonly=diag` runs the fixed read-only list without asking. See [Devices (ssh)](#devices-ssh). |
 | Web search (`web_search`) | Runs freely (read-only). Search queries leave your machine (to DuckDuckGo, or to your SearXNG instance) and need no approval, so the model could put text from your files into a query; set `SMOLPAW_SEARCH_PROVIDER=none` if that matters to you. Search results are untrusted web text and may contain prompt injections or instructions aimed at the model; see Reading from the web, above, for what they can still carry out. |
 | An `ask_user` answer that looks like a credential (a GitHub/AWS/OpenAI/Slack token, a JWT, or any other long opaque token) | Redacted before it reaches the model, the log, or anything the model repeats back. |
 | Declined action | The model is told and may try another way. |

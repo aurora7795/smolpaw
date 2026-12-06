@@ -140,6 +140,107 @@ os.environ["ROUTER_PASS"] = PW
 os.environ["PATH"] = str(tmp / "empty")
 check("a missing sshpass is an error and asks nothing", "sshpass is not installed" in g.ssh_run("router", "uptime") and not prompts)
 
+# --- the read-only allowlist for a device marked readonly=diag (#122) ---------------------------------
+
+import remote_readonly as rro  # noqa: E402
+
+os.environ["PATH"] = f"{bin_dir}:/usr/bin:/bin"
+os.environ["ROUTER_PASS"] = PW
+ALLOWED = [
+    "uptime", "df -h", "df -i /var", "free -h", "uname -a", "lsblk -f", "ps aux --sort=-%mem | head -n 10",
+    "systemctl status nginx", "systemctl --failed", "systemctl list-units --failed --no-pager", "systemctl is-active ssh",
+    "journalctl -u nginx -n 50", "journalctl -p err -b", "journalctl --since=today -p err --no-pager", "journalctl -b -p err | tail -n 30",
+    "journalctl -u ssh | grep -i fail", "dmesg -T | tail -n 40", "dmesg --level=err,warn", "smartctl -H /dev/sda",
+    "smartctl -a /dev/nvme0n1", "ip -br a", "ip route", "ss -tulpn", "cat /etc/resolv.conf", "cat /proc/meminfo", "resolvectl status",
+    "nslookup example.com", "dig example.com A", "getent hosts example.com", "ping -c 3 10.0.0.1", "top -bn1 | head -n 15",
+    "du -sh /var/log", "du -h --max-depth=1 /var", "journalctl --disk-usage", "mount", "date",
+]
+REFUSED = {
+    "a verb that changes state": ["systemctl restart nginx", "systemctl stop nginx", "systemctl start x", "systemctl enable x", "systemctl disable x",
+                                  "systemctl mask x", "systemctl daemon-reload", "systemctl kill x", "systemctl reboot", "systemctl poweroff",
+                                  "systemctl isolate rescue", "systemctl edit x", "systemctl --failed restart x", "systemctl show nginx"],
+    "an option that writes": ["journalctl --vacuum-size=1M", "journalctl --vacuum-time=1d", "journalctl --rotate", "journalctl --flush",
+                              "journalctl --sync", "journalctl --update-catalog", "dmesg -c", "dmesg -C", "dmesg -D", "dmesg -E", "dmesg -n 1",
+                              "smartctl -t long /dev/sda", "smartctl -s off /dev/sda", "smartctl -X /dev/sda", "ss -K", "ip link set eth0 down",
+                              "ip addr add 10.0.0.9/24 dev eth0", "ip route flush all", "ip neigh flush all", "dig -f /etc/shadow",
+                              "du --exclude-from=/etc/shadow /", "ping -c 3 -f 10.0.0.1", "ping -c 9999 10.0.0.1"],
+    "a command that never ends": ["journalctl -f", "dmesg -w", "top", "ping 10.0.0.1", "tail -f /var/log/syslog"],
+    "joining or redirecting commands": ["uptime; id", "uptime && id", "uptime || id", "uptime | sh", "uptime | bash", "df -h > /tmp/x",
+                                        "df -h >> /tmp/x", "df -h < /etc/passwd", "uptime & id", "journalctl | tee /tmp/x", "uptime|tail -n 1",
+                                        "uptime |tail -n 1", "journalctl -b | tail -n 5 | tail -n 5 | tail -n 5"],
+    "a substitution, quote, glob or escape": ["uptime $(id)", "uptime `id`", "echo ${HOME}", "journalctl -u 'a b'", 'journalctl --since="1 hour ago"',
+                                             "ls /var/log/*", "df -h \\x", "uptime\nid", "uptime\tid", "cat /etc/pass*"],
+    "an environment assignment, sudo or a path to the command": ["FOO=1 uptime", "sudo journalctl", "sudo uptime", "/usr/bin/uptime",
+                                                              "env uptime", "nohup uptime", "exec uptime"],
+    "a file that may hold a secret": ["cat /etc/shadow", "cat ~/.ssh/id_rsa", "cat /root/.bash_history", "cat /etc/passwd", "cat /etc/ssh/sshd_config",
+                                      "journalctl | grep -f /etc/shadow", "journalctl | tail -n 3 /etc/shadow", "grep root /etc/shadow", "getent passwd"],
+    "a command that is not on the list": ["rm -rf /", "kill 1", "reboot", "shutdown now", "apt upgrade", "chmod 777 /", "find / -exec rm {} +",
+                                          "find / -name x", "dd if=/dev/zero of=/dev/sda", "curl http://x", "wget http://x", "python3 -c 1", "ls", ""],
+    "odd spacing": ["df  -h", " uptime", "uptime ", "journalctl -u  nginx", "|", "| tail -n 3", "uptime |"],
+    "an option value that is another option": ["journalctl -u -f", "journalctl -n -f", "journalctl -u nginx -u ssh", "systemctl status -f"],
+}
+for _good in ALLOWED:
+    if not rro.is_read_only(_good):
+        print("  not allowed:", repr(_good))
+check("every listed diagnostic command is allowed", all(rro.is_read_only(c) for c in ALLOWED))
+for _why, _cmds in REFUSED.items():
+    _leaked = [c for c in _cmds if rro.is_read_only(c)]
+    if _leaked:
+        print("  leaked:", _leaked)
+    check(f"refused: {_why}", not _leaked)
+check("a very long command is refused", not rro.is_read_only("uptime " + "x" * 400))
+check("a non-string is refused", not rro.is_read_only(None) and not rro.is_read_only(["uptime"]))
+
+g.NOTES.write_text("- plain: ssh pi@10.0.0.2\n- diag: ssh pi@10.0.0.3 | readonly=diag\n- odd: ssh pi@10.0.0.4 | readonly=all\n"
+                   "- both: ssh pi@10.0.0.5 | pass_env=ROUTER_PASS | readonly=diag\n")
+dv = g.devices()
+check("readonly=diag is read from the device line; the plain device has no such flag",
+      dv["diag"].get("readonly") is True and "readonly" not in dv["plain"])
+check("any other value of readonly is ignored", "readonly" not in dv["odd"])
+check("readonly keeps the password login", dv["both"]["pass_env"] == "ROUTER_PASS" and dv["both"]["readonly"] is True)
+
+prompts.clear()
+answer["v"] = True
+record.write_text("")
+g.ACTIONS.clear()
+check("off by default: an allowlisted command on a device without the mark still asks", "up 3 days" in g.ssh_run("plain", "uptime") and len(prompts) == 1)
+prompts.clear()
+g.ACTIONS.clear()
+out = g.ssh_run("diag", "uptime")
+check("on a marked device an allowlisted command runs without asking", "up 3 days" in out and not prompts)
+check("the command still reaches ssh as one argument", "pi@10.0.0.3 uptime" in record.read_text())
+check("a read-only run is not listed as a change", not g.ACTIONS)
+g.ssh_run("diag", "journalctl -b -p err | tail -n 30")
+check("an allowlisted pipe into a filter runs without asking", not prompts)
+for _cmd in ("systemctl restart nginx", "journalctl --vacuum-size=1M", "uptime; id", "rm -rf /tmp/x", "df -h > /tmp/x", "cat /etc/shadow"):
+    prompts.clear()
+    g.ssh_run("diag", _cmd)
+    check(f"on a marked device {_cmd!r} still asks", len(prompts) == 1 and _cmd in prompts[0])
+prompts.clear()
+answer["v"] = False
+record.write_text("")
+check("a command that still asks and is declined is not run", "DECLINED" in g.ssh_run("diag", "systemctl restart nginx") and record.read_text() == "")
+answer["v"] = True
+g.ACTIONS.clear()
+prompts.clear()
+g.ssh_run("diag", "systemctl restart nginx")
+check("a command that asked is listed as an action, as before", any("systemctl restart nginx" in a for a in g.ACTIONS))
+unattended_before = g.UNATTENDED
+g.UNATTENDED = True
+g.CONFIRM = lambda desc: (_ for _ in ()).throw(AssertionError("an unattended run must not be asked"))
+try:
+    prompts.clear()
+    check("an unattended run can use an allowlisted command", "up 3 days" in g.ssh_run("diag", "uptime"))
+    g.CONFIRM = lambda desc: (prompts.append(desc), False)[1]
+    check("an unattended run is still declined for anything else", "DECLINED" in g.ssh_run("diag", "systemctl restart nginx"))
+    check("an unattended run on a device without the mark is declined even for an allowlisted command",
+          "DECLINED" in g.ssh_run("plain", "uptime"))
+finally:
+    g.UNATTENDED = unattended_before
+    g.CONFIRM = lambda desc: (prompts.append(desc), answer["v"])[1]
+logs = "".join(f.read_text() for f in g.LOG_DIR.glob("*.jsonl"))
+check("the run log marks which ssh commands needed no approval", '"read_only": true' in logs)
+
 # --- masking in general ---------------------------------------------------------------------
 
 check("a device password is masked in any tool output, not only ssh_run", g._redact(f"x {PW} y") == "x [REDACTED] y")
