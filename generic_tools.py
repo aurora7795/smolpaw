@@ -210,11 +210,11 @@ def _page(text: str, offset: int = 0) -> str:
     return f"{text[offset:end]}\n[characters {offset}-{end} of {total}; {more}]"
 
 
-# How a result over MAX_OUT is cut (#123, #105): "old" keeps the start and gives only the size; "hint" also tells the model
-# how to see the rest; "headtail" keeps the start and the end of a command's output (a log's newest lines come last).
-CLIP_STYLE = "old"
+# How a command's result over MAX_OUT is cut (#123, #105): "old" keeps the start and gives only the size; "hint" also tells the
+# model how to narrow the command; "headtail" keeps the start and the end (a log's newest lines come last). Only shell and
+# ssh results change: the other tools keep the "old" cut, because only command output was measured (RESULTS.md, 2026-12-06).
+CLIP_STYLE = "hint"
 CLIP_HINT_COMMAND = "To see the part you need, narrow the command: `| tail -n 50`, `| grep WORD`, `-n 50`, `--since`, `-p err`."
-CLIP_HINT_OTHER = "To see the rest, ask for less: a narrower request, or a more specific address or query."
 
 
 def _clip(text: str, command: bool = False) -> str:
@@ -222,14 +222,13 @@ def _clip(text: str, command: bool = False) -> str:
     if len(text) <= MAX_OUT:
         return text
     total = len(text)
-    if CLIP_STYLE == "old":
+    if CLIP_STYLE == "old" or not command:
         return text[:MAX_OUT] + f"\n... [truncated, {total} chars total]"
-    hint = CLIP_HINT_COMMAND if command else CLIP_HINT_OTHER
-    if CLIP_STYLE == "headtail" and command:
+    if CLIP_STYLE == "headtail":
         half = MAX_OUT // 2
         return (text[:half] + f"\n... [truncated, {total} chars total: the middle {total - 2 * half} are cut, "
-                f"the start and the end are shown. {hint}]\n" + text[-half:])
-    return text[:MAX_OUT] + f"\n... [truncated, {total} chars total: only the first {MAX_OUT} are shown. {hint}]"
+                f"the start and the end are shown. {CLIP_HINT_COMMAND}]\n" + text[-half:])
+    return text[:MAX_OUT] + f"\n... [truncated, {total} chars total: only the first {MAX_OUT} are shown. {CLIP_HINT_COMMAND}]"
 
 
 def _show(label: str, text: str) -> None:
