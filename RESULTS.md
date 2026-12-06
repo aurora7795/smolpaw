@@ -1898,7 +1898,7 @@ Hard fake Radarr, the settings of the #159 baseline: `tests/eval.py --backend ol
 Speed estimate from that second run (one sample each): load 1.0s (probably helped by the file still being cached from the earlier run), first token of SmolPaw's first call 12.8s, decode 19.1 tok/s.
 
 
-## "(the path, not the id)" hint on the hard fake Radarr: not merged (2026-12-06)
+## "(the path, not the id)" hint on the hard fake Radarr: gate not met, merged by decision (2026-12-06)
 
 Change tested (branch `feat/159-path-hint`, #159): in the hint SmolPaw writes for a field whose name ends in `Path`, add "(the path, not the id)". Run with `tests/run_159_gate.sh`: hard fake Radarr, 40 runs per model per arm, old and new in separate worktrees, logs in `logs/gate159/`.
 
@@ -1909,6 +1909,6 @@ Criterion, stated before the run (CLAUDE.md §6): merge only if neither model ge
 | Gemma 4 E4B | 36/40 | 38/40 |
 | Qwen 3.5 4B | 12/40 | 13/40 |
 
-Neither gap is beyond noise, so the rule gave "STOP: no model clearly improved", applied by the script before the numbers were seen. The branch is not merged; Tidepool was not run.
+Neither gap is beyond noise, so the rule gave "STOP: no model clearly improved", applied by the script before the numbers were seen. Tidepool was not run. The branch was merged afterwards at the owner's decision, without meeting the gate (the hint is about 6 tokens and nothing got worse).
 
 Caveats: the Gemma old arm came from an earlier attempt that was reused, and the first Gemma new-arm attempt was killed at run 20 and restarted from scratch. During the Qwen arms another machine on the network sent requests to the same Ollama and a second model was loaded, so the Qwen figures carry that confound (timeouts counted in the logs: old 1, new 0). The Gemma baseline was already 36/40, so there was little room to move.
