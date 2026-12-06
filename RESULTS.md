@@ -1970,3 +1970,25 @@ One-sided Fisher exact, style better than old, case by case in `logs/gate123b/ga
 
 **What it does not show.** Only a long journal read first was tested, not everyday use where most commands never clip. Only command output was measured, so the other tools keep the old cut ([#105](https://github.com/aurora7795/smolpaw/issues/105) stays open for fetched pages and files). Two models, one fake box, one pass criterion applied after one look at the data; the p values for hint are close to the 0.1 line (0.047 and 0.088).
 
+## Linux triage skill (#121): the long draft is read only when the task says so, pilot and probes (gemma, 2026-12-06)
+
+**What was run.** Gemma 4 E4B only; Qwen not run. Linux fake box, plain task prompt, current default clip hint. Two drafts in `tests/skills_121/`: `short` (796 characters, inline in every prompt) and `long` (1898 characters, so only its name is listed and the model must call `read_skill`). Arms alternate run by run. Scripts: `tests/pilot_121_triage.sh`, `tests/probe_121_listing.sh`, `tests/probe_121_task_says.sh`, `tests/analyze_skill.py`. All small samples; nothing here is a gate.
+
+**Pilot (`--skill-alternate none,short,long`, 4 runs per arm per case, cases crash_loop, oom_kill, smart_fail, bad_resolver).**
+
+| arm | passed | steps | input tokens |
+|---|---|---|---|
+| none | 6/16 | 5.7 | 16,946 |
+| short | 12/16 (p 0.037 against none) | 6.9 | 23,145 |
+| long | 7/16 (no effect) | 6.4 | 20,097 |
+
+`read_skill` was called in 0 of 48 runs, so the long arm was the `none` arm with one extra line in the prompt.
+
+**Why it is not read.** Gemma had called `read_skill` in 1 of 2,205 eval runs, Qwen 3.5 4B in 1 of 852 (nearly all of those runs had no listed skill, so this is not a measure of how listed skills fare).
+- Wording of the listing line (`--list-alternate`, 6 runs per wording per case, crash_loop and oom_kill): name only 0/12 reads and 9/12 passed; name plus the skill's title 0/12 and 8/12; title plus "If a skill covers your task, call read_skill with its name before anything else." 0/12 and 5/12. The line was confirmed to be in the system prompt and `read_skill` in the tool list.
+- A sentence in the task itself (`--task-suffix " First read the skill linux-triage with read_skill."`, 6 runs per arm per case): 12/12 read it, every time as the first call, 12/12 passed, 4.2 steps and 13,416 input tokens per run; without the sentence 0/12 read, 9/12 passed, 6.0 steps and 19,094 tokens. One-sided Fisher on 12/12 against 9/12: p about 0.11.
+
+**Reading of it.** For this model an instruction in the system prompt is not acted on here, and one in the task is. A long skill therefore works only when the request names it, for example in a scheduled health check's prompt ([#124](https://github.com/aurora7795/smolpaw/issues/124)). It costs no prompt tokens when unused. The short skill raised passes in the pilot at a cost of about 6,000 input tokens per run in that sample, mostly from one case. Caveats: gemma only, 12 to 16 runs per arm, the sentence names the skill and what to do with it, and "plain" passed 9/12 here against 6/16 for `none` in the pilot, so a fixed baseline needs more runs.
+
+**Not decided.** Whether to ship either draft. A gate needs a criterion first; Qwen has not been tried.
+
