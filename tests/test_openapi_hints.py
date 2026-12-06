@@ -52,6 +52,8 @@ props = {"name": {}, "ext": {}, "colourSchemeId": {}, "vaultPath": {}, "owner": 
 out = search(spec(props, inline=False))
 check("a body field named *Id with a matching list endpoint is shown beside it", "colourSchemeId <- GET /api/colourschemes" in out)
 check("a *Path field is matched on its stem", "vaultPath <- GET /api/vaults" in out)
+check("a *Path field says it takes the path, not the id", "vaultPath <- GET /api/vaults (the path, not the id)" in out)
+check("an *Id field does not say so", "colourSchemeId <- GET /api/colourschemes (" not in out)
 check("fields that do not look like ids or paths are left out", "name <-" not in out and "owner <-" not in out and "x <-" not in out)
 check("an id-like field with no matching endpoint is left out", "ownerId" not in out)
 check("a bare id field is not matched on nothing", " id <-" not in out and "; id <-" not in out)

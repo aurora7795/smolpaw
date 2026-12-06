@@ -11,6 +11,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - `tests/screen_model.py` prints and saves a speed estimate once a model has loaded (load time, first token of SmolPaw's first call, decode tok/s; one sample each), so models that fail the screen get speed figures too. It never affects pass or fail.
 
 ### Changed
+- The write hint in `openapi_search` says a `...Path` field takes the path, not the id ([#159](https://github.com/aurora7795/smolpaw/issues/159)).
 - Durations of a minute or more are shown as hours, minutes and seconds (`2m 05s`, `1h 02m 03s`) in the web page's working line, Recent runs and timeout lines, the terminal's waiting counter and step footer, and exported findings.
 
 ### Security
