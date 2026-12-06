@@ -4,6 +4,9 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Fixed
+- `tests/eval.py --noted-url` downloads the API spec once before the runs and stops if it cannot, so a failed download is no longer counted as a model failure ([#160](https://github.com/aurora7795/smolpaw/issues/160)).
+
 ### Added
 - `tests/screen_model.py` prints and saves a speed estimate once a model has loaded (load time, first token of SmolPaw's first call, decode tok/s; one sample each), so models that fail the screen get speed figures too. It never affects pass or fail.
 
