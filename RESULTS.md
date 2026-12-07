@@ -2011,3 +2011,20 @@ One-sided Fisher, says better than plain: Gemma p 0.009, Qwen p < 0.001. The rev
 Per case (plain to says, passes of 10): Gemma crash_loop 4 to 10, oom_kill 8 to 10, smart_fail 10 to 10, bad_resolver 3 to 5. Qwen crash_loop 7 to 10, oom_kill 7 to 10, smart_fail 10 to 10, bad_resolver 0 to 10. No case was worse with the sentence. On Gemma, smart_fail took more steps and tokens with the sentence (7.3 steps, 25,188 tokens against 3.2 and 8,842) with the same pass rate; Gemma's bad_resolver gain is not significant on its own.
 
 Criterion applied before seeing the result: the sentence was followed (read in 100% of says runs and 0% of plain runs, against the 80% and 20% bars), says was not worse for either model, and says passed more for both. Caveats: the sentence names the skill and what to do with it, so this shows that a request which names the skill gets it read and helps; it does not show that an unprompted request would. The earlier pilot's plain baselines (Gemma 6/16, then 9/12) are lower or higher than the 25/40 here, so single small runs of the plain arm vary; the pooled alternating design is the figure to trust. Nothing is shipped yet: the long skill is not in `skills/`, so the default prompt is unchanged. The skill is ready to be named by a scheduled prompt (#124), which still needs its own gate on the final prompt.
+
+## Linux triage skill (#121): no-harm check for shipping the long draft (2026-12-07)
+
+`tests/gate_121_ship_skill.sh`: the repo's `skills/` as it is ("without") against the same plus `tests/skills_121/long/linux-triage.md` ("with"), on two tasks unrelated to Linux, arms alternating in blocks of three, Ollama at 32K, 21 runs per task per arm. The criterion was written in the script before the run: ship unless "with" is clearly worse (one-sided Fisher p < 0.1) in any task or in a model's two tasks added together.
+
+| Model | Task | Without | With |
+|---|---|---|---|
+| Gemma 4 E4B | hard fake Radarr | 19/21 | 21/21 |
+| Gemma 4 E4B | Tidepool `hint` | 14/21 | 15/21 |
+| Gemma 4 E4B | both | 33/42 | 36/42 |
+| Qwen 3.5 4B | hard fake Radarr | 4/21 | 4/21 |
+| Qwen 3.5 4B | Tidepool `hint` | 15/21 | 19/21 |
+| Qwen 3.5 4B | both | 19/42 | 23/42 |
+
+Met: no cell is worse (smallest p for "with is worse" is 0.65). This is a no-harm result, not evidence that the skill helps these tasks.
+
+Caveats: the first attempt at the Radarr half left out `--noted-url`, so the API spec could not be read and all four cells scored 0/21; those runs (labelled `ship-radarr-*`) are void and the script was fixed. Radarr (`ship-radarrspec-*`) was therefore run later the same day than Tidepool. Input tokens per Radarr run rose from 25,187 to 27,776 (Gemma) and 37,341 to 41,208 (Qwen), with 0.5 more steps on average, so the cost of the listing line on its own was not isolated here.
