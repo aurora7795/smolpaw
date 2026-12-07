@@ -33,6 +33,7 @@ import model_status
 import schedules
 import secret_store
 from agent import BACKENDS, MAX_STEPS, build_agent, load_env, run_request
+from model_choice import NoModel, choose, server_models
 from scheduler import Scheduler
 from smolagents.models import ChatMessage, MessageRole
 
@@ -624,17 +625,8 @@ def _current_search_provider(session: Session | None) -> str:
 
 
 def list_models(backend: str) -> list[str]:
-    """Chat model ids the backend's server lists (both expose the OpenAI-style /models, LM Studio's including
-    downloaded models that are not loaded); embedding models are left out; empty if unreachable."""
-    try:
-        req = urllib.request.Request(BACKENDS[backend]["url"] + "/models",
-                                     headers={"Authorization": f"Bearer {BACKENDS[backend]['key']}"})
-        with model_status.urlopen(req, timeout=3) as r:
-            data = json.loads(r.read(1_000_000))
-        ids = (str(m["id"]) for m in data.get("data", []) if isinstance(m, dict) and "id" in m)
-        return sorted(i for i in ids if "embed" not in i.lower())  # embedding models cannot chat
-    except (OSError, ValueError, KeyError, AttributeError):
-        return []
+    """The server's chat models; empty if it does not answer."""
+    return server_models(backend) or []
 
 
 TOOL_KINDS = {
@@ -1230,8 +1222,8 @@ def url(host: str, port: int, token: str) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Run SmolPaw and answer its prompts from a browser.")
-    ap.add_argument("--backend", choices=sorted(BACKENDS), default="ollama")
-    ap.add_argument("--model", default=None, help="default depends on --backend")
+    ap.add_argument("--backend", choices=sorted(BACKENDS), default=None, help="as for agent.py")
+    ap.add_argument("--model", default=None, help="as for agent.py")
     ap.add_argument("--max-steps", type=int, default=None, help="default: MAX_STEPS env var, else 12")
     ap.add_argument("--host", default="127.0.0.1",
                     help="address to listen on (0.0.0.0 for all interfaces, e.g. to reach it over Tailscale)")
@@ -1241,7 +1233,10 @@ def main() -> None:
     args = ap.parse_args()
 
     load_env()
-    model = args.model or BACKENDS[args.backend]["model"]
+    try:
+        args.backend, model = choose(args.backend, args.model)
+    except NoModel as exc:
+        raise SystemExit(f"[Error] {exc}")
     max_steps = args.max_steps or int(os.environ.get("MAX_STEPS", MAX_STEPS))
     token = os.environ.get("SMOLPAW_WEB_TOKEN") or secrets.token_urlsafe(18)
     approvals = Approvals(args.timeout)
