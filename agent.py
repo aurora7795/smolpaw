@@ -26,6 +26,7 @@ from smolagents.utils import AgentError, AgentMaxStepsError
 
 import generic_tools
 import model_status
+from model_choice import BACKENDS, NoModel, choose
 import radarr_tools
 from generic_tools import GENERIC_TOOLS
 from radarr_tools import RADARR_TOOLS
@@ -47,12 +48,6 @@ BANNER = r"""
 """
 
 MAX_STEPS = 12
-# Both serve an OpenAI-compatible API; the key is ignored by either server but must be non-empty.
-BACKENDS = {
-    "lmstudio": {"url": "http://127.0.0.1:1234/v1", "key": "lm-studio", "model": "ternary-bonsai-8b-mlx"},
-    "ollama": {"url": "http://127.0.0.1:11434/v1", "key": "ollama", "model": "gemma4:e4b"},
-}
-
 RADARR_INSTRUCTIONS = (
     "To add a movie: call search_movie, then list_add_options, then add_movie using ids "
     "from those results. Your final answer must report exactly what the tools returned. "
@@ -358,14 +353,14 @@ def prompt_templates_for(style: str) -> dict | None:
     return templates
 
 
-def build_agent(model_id: str | None = None, agent_type: str = "code", max_steps: int = MAX_STEPS,
+def build_agent(model_id: str, agent_type: str = "code", max_steps: int = MAX_STEPS,
                 toolset: str = "generic", backend: str = "ollama", native_history: bool = True,
                 max_tokens: int | None = None):
     cfg = BACKENDS[backend]
     max_tokens = max_tokens or env_max_tokens()
     extra = {"max_tokens": max_tokens} if max_tokens else {}  # caps one reply, so a looping model ends it
     model = (NativeHistoryModel if native_history else StatusModel)(
-        model_id=model_id or cfg["model"],
+        model_id=model_id,
         api_base=cfg["url"],
         api_key=cfg["key"],
         **extra,
@@ -544,11 +539,11 @@ def run_text(prompt: str, model_id: str, backend: str = "ollama", out_stream=sys
     return 0
 
 
-def build_text_model(model_id: str | None = None, backend: str = "ollama"):
+def build_text_model(model_id: str, backend: str = "ollama"):
     """The model for `--text`: no tools, no history marking, the same retries and status lines as an agent run."""
     cfg = BACKENDS[backend]
     max_tokens = env_max_tokens()
-    return StatusModel(model_id=model_id or cfg["model"], api_base=cfg["url"], api_key=cfg["key"],
+    return StatusModel(model_id=model_id, api_base=cfg["url"], api_key=cfg["key"],
                        **({"max_tokens": max_tokens} if max_tokens else {}))
 
 
@@ -598,10 +593,11 @@ def main() -> None:
                              "the reply goes to stdout and nothing is logged")
     parser.add_argument("--allow-web", action="store_true",
                         help="with -p: let the run reach any web address and search, not only services in notes.md")
-    parser.add_argument("--backend", choices=sorted(BACKENDS), default="ollama",
-                        help="model server: ollama (port 11434, the default) or lmstudio (port 1234)")
+    parser.add_argument("--backend", choices=sorted(BACKENDS), default=None,
+                        help="model server: ollama (port 11434) or lmstudio (port 1234); "
+                             "default: SMOLPAW_BACKEND, else whichever is running")
     parser.add_argument("--model", default=None,
-                        help="model identifier on the chosen backend (default depends on --backend)")
+                        help="model identifier on that server (default: SMOLPAW_MODEL, else the only one found, else you are asked)")
     parser.add_argument("--tools", choices=["generic", "radarr"], default="generic",
                         help="generic = shell/http/files/skills; radarr = hand-written Radarr baseline")
     parser.add_argument("--agent", choices=["code", "tool"], default="code",
@@ -624,21 +620,27 @@ def main() -> None:
     if args.text and (args.json_mode or args.allow_web or args.web or args.tools != "generic"):
         parser.error("--text cannot be combined with --json, --allow-web, --web or --tools radarr")
 
-    load_env()
-    model_status.REPORTER.stream = sys.stderr  # the CLI shows model waits, retries and errors; the eval and web do not
-    args.model = args.model or BACKENDS[args.backend]["model"]
-    max_steps = args.max_steps or int(os.environ.get("MAX_STEPS", MAX_STEPS))
-
-    if args.prompt is not None:
-        args.prompt = read_prompt(args.prompt)
-        if args.text:
-            sys.exit(run_text(args.prompt, args.model, args.backend))
+    if args.prompt is not None and not args.text:  # refused before a model is looked for
         if args.tools != "generic":
             sys.stderr.write("Error: -p is only supported with generic tools (not radarr).\n")
             sys.exit(1)
         if args.web:
             sys.stderr.write("Error: -p cannot be used with --web.\n")
             sys.exit(1)
+
+    load_env()
+    model_status.REPORTER.stream = sys.stderr  # the CLI shows model waits, retries and errors; the eval and web do not
+    try:
+        args.backend, args.model = choose(args.backend, args.model,
+                                          interactive=args.prompt is None and sys.stdin.isatty())
+    except NoModel as exc:
+        sys.exit(f"[Error] {exc}")
+    max_steps = args.max_steps or int(os.environ.get("MAX_STEPS", MAX_STEPS))
+
+    if args.prompt is not None:
+        args.prompt = read_prompt(args.prompt)
+        if args.text:
+            sys.exit(run_text(args.prompt, args.model, args.backend))
         try:
             agent = build_agent(args.model, args.agent, max_steps, args.tools, args.backend)
         except Exception as exc:
