@@ -1992,3 +1992,22 @@ One-sided Fisher exact, style better than old, case by case in `logs/gate123b/ga
 
 **Not decided.** Whether to ship either draft. A gate needs a criterion first; Qwen has not been tried.
 
+
+## Linux triage skill (#121): naming the long skill in the task works for both models (2026-12-07)
+
+Question: the long triage draft (1,898 characters, listed by name only) is never read unprompted. If the task itself says "First read the skill linux-triage with read_skill.", is it read, and does reading it help?
+
+Setup: `tests/probe_121_ask_overnight.sh` (criterion in its header, written before the run), `tests/eval.py --linux CASE --ask-alternate plain,says`, analysis with `tests/analyze_ask.py`. The long skill is on offer in every run; the two arms alternate run by run, so drift reaches both alike. Four cases (crash_loop, oom_kill, smart_fail, bad_resolver), 10 runs per arm per case, 40 per arm per model, both models at 32K context.
+
+| Model | Arm | Passed | `read_skill` called | Mean steps | Mean input tokens |
+|---|---|---|---|---|---|
+| Gemma 4 E4B | plain | 25/40 | 0/40 | 5.4 | 16,754 |
+| Gemma 4 E4B | says | 35/40 | 40/40 | 5.8 | 19,601 |
+| Qwen 3.5 4B | plain | 24/40 | 0/40 | 7.3 | 28,084 |
+| Qwen 3.5 4B | says | 40/40 | 40/40 | 5.3 | 19,783 |
+
+One-sided Fisher, says better than plain: Gemma p 0.009, Qwen p < 0.001. The reverse direction is p 0.998 and 1.000.
+
+Per case (plain to says, passes of 10): Gemma crash_loop 4 to 10, oom_kill 8 to 10, smart_fail 10 to 10, bad_resolver 3 to 5. Qwen crash_loop 7 to 10, oom_kill 7 to 10, smart_fail 10 to 10, bad_resolver 0 to 10. No case was worse with the sentence. On Gemma, smart_fail took more steps and tokens with the sentence (7.3 steps, 25,188 tokens against 3.2 and 8,842) with the same pass rate; Gemma's bad_resolver gain is not significant on its own.
+
+Criterion applied before seeing the result: the sentence was followed (read in 100% of says runs and 0% of plain runs, against the 80% and 20% bars), says was not worse for either model, and says passed more for both. Caveats: the sentence names the skill and what to do with it, so this shows that a request which names the skill gets it read and helps; it does not show that an unprompted request would. The earlier pilot's plain baselines (Gemma 6/16, then 9/12) are lower or higher than the 25/40 here, so single small runs of the plain arm vary; the pooled alternating design is the figure to trust. Nothing is shipped yet: the long skill is not in `skills/`, so the default prompt is unchanged. The skill is ready to be named by a scheduled prompt (#124), which still needs its own gate on the final prompt.

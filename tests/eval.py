@@ -529,6 +529,9 @@ def run_probe(args, tmp: Path, ctx: int | None) -> None:
     save_results(args, label, ctx, case.prompt, case.expects, results)
 
 
+ASK_SAYS = " First read the skill linux-triage with read_skill."
+
+
 def run_linux(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     """Run one Linux diagnosis case n times against the fake `box` device (#120)."""
     label = f"linux-{case_name}" + (f"-seed{args.seed}" if args.seed else "") + (f"-{args.label}" if args.label else "")
@@ -538,12 +541,12 @@ def run_linux(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     g.NOTES = tmp / f"linux-{case_name}" / "notes.md"
     g.CONFIRM = linux_fixture.confirm
     g.ASK = lambda q: "(no answer: nobody is at the keyboard. Do not ask again; make your best attempt.)"
-    chosen = [(k, v) for k, v in (("clip", args.clip_alternate), ("skill", args.skill_alternate), ("list", args.list_alternate)) if v]
+    chosen = [(k, v) for k, v in (("clip", args.clip_alternate), ("skill", args.skill_alternate), ("list", args.list_alternate), ("ask", args.ask_alternate)) if v]
     if len(chosen) > 1:
-        raise SystemExit("--clip-alternate, --skill-alternate and --list-alternate cannot be combined")
+        raise SystemExit("--clip-alternate, --skill-alternate, --list-alternate and --ask-alternate cannot be combined")
     kind, arms = (chosen[0][0], chosen[0][1].split(",")) if chosen else ("clip", [None])
-    if kind == "list":
-        set_triage_skill("long")  # the long draft is on offer in every run; only the line that names it changes
+    if kind in ("list", "ask"):
+        set_triage_skill("long")  # the long draft is on offer in every run; only the line that names it (list) or the task (ask) changes
     results: dict = {arm: [] for arm in arms}
     for i in range(1, args.n * len(arms) + 1):
         arm = arms[(i - 1) % len(arms)]  # alternate run by run, so drift in the model or the machine reaches every arm alike
@@ -551,9 +554,11 @@ def run_linux(args, tmp: Path, case_name: str, ctx: int | None) -> None:
             g.CLIP_STYLE = arm
         elif arm and kind == "list":
             g.SKILL_LIST_STYLE = arm
+        elif arm and kind == "ask":
+            pass  # the arm only changes the task text, below
         elif arm:
             set_triage_skill(arm)
-        r = run_once(args.model, case.prompt + args.task_suffix, case.expects, args.max_steps, args.backend, not args.text_history,
+        r = run_once(args.model, case.prompt + (ASK_SAYS if kind == "ask" and arm == "says" else args.task_suffix), case.expects, args.max_steps, args.backend, not args.text_history,
                      check=lambda: linux_fixture.check(case, list(g.ACTIONS)))
         results[arm].append(r)
         print_run(i, r)
@@ -648,6 +653,8 @@ def main() -> None:
     ap.add_argument("--list-alternate", metavar="STYLES", default=None,
                     help="with --linux: run these wordings of the line that names longer skills (comma-separated: name, title, "
                          "directive) in turn, with the long triage draft on offer in every run, one log per wording (#121)")
+    ap.add_argument("--ask-alternate", metavar="ARMS", default=None,
+                    help="Linux cases: alternate run by run between 'plain' and 'says' (the task names the long triage skill); the skill is on offer in every run")
     ap.add_argument("--task-suffix", default="", metavar="TEXT",
                     help="with --linux: add this text to the end of the task (#121: does the model read a skill when the task itself says so?)")
     ap.add_argument("--journal-first", action="store_true",
