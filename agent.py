@@ -257,6 +257,42 @@ def no_progress(trace: list[dict], fails: int = 0, repeats: int = 0) -> str | No
     return None
 
 
+# #101: after a negative final answer that followed very few tool calls, one extra turn asks for another approach.
+# Off until it passes the merge gate; SMOLPAW_GIVEUP_NUDGE=1 turns it on (tests/eval.py --giveup-alternate).
+GIVEUP_NUDGE = os.environ.get("SMOLPAW_GIVEUP_NUDGE", "0") == "1"
+GIVEUP_MAX_CALLS = 2  # more calls than this is a real attempt, not a quick give-up
+GIVEUP_STEPS = 4  # the extra turn's own step budget, so a nudge cannot start a long second run
+GIVEUP_WORDS = re.compile(r"\b(?:cannot|can't|can not|unable to|not possible|impossible|beyond (?:what|the)|"
+                          r"(?:do not|don't) have (?:a way|access|the tools?)|no way to)\b", re.I)
+GIVEUP_TEXT = ("Before giving up: try at least one different command or approach to get the answer, then say what you "
+               "tried. Do not repeat a command that already ran. Change nothing, and do not retry anything that was declined.")
+
+
+def gave_up(agent, answer: str) -> bool:
+    """True when the run ended on a negative answer after one or two real tool calls (#101).
+
+    Not for a stall, the step limit, a final answer with no tool call at all (a plain question), or a run that
+    already tried several things.
+    """
+    if getattr(agent, "stall_reason", None):
+        return False
+    steps = [s for s in agent.memory.steps if isinstance(s, ActionStep)]
+    if any(isinstance(s.error, AgentMaxStepsError) for s in steps):
+        return False
+    calls = sum(tc.name != "final_answer" for s in steps for tc in (s.tool_calls or []))
+    return 1 <= calls <= GIVEUP_MAX_CALLS and bool(GIVEUP_WORDS.search(answer))
+
+
+def run_with_nudge(agent, text: str) -> str:
+    """agent.run, plus one extra turn when the answer is a quick give-up and the nudge is on (#101)."""
+    agent.nudged = False
+    answer = str(agent.run(text))
+    if GIVEUP_NUDGE and gave_up(agent, answer):
+        agent.nudged = True
+        answer = str(agent.run(GIVEUP_TEXT, reset=False, max_steps=GIVEUP_STEPS))
+    return answer
+
+
 def repeat_tail(trace: list[dict]) -> str:
     """The tools of the steps at the end of a run whose results repeated earlier ones, e.g. 'openapi_search x2' (#115)."""
     names: list[str] = []
@@ -399,7 +435,7 @@ def run_request(agent, model: str, toolset: str, user_input: str, thread: str | 
         print(f"[log] {generic_tools.start_log(model, user_input, thread, schedule, backend, context)}", file=log_stream)
     agent.stall_reason = None
     try:
-        response = agent.run(context + user_input)
+        response = run_with_nudge(agent, context + user_input)
     except AgentError:
         if not agent.stall_reason:
             raise  # a genuine interrupt (the web harness's Stop button), not a stall

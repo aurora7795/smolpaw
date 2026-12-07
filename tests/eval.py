@@ -40,10 +40,11 @@ import requests
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import generic_tools as g  # noqa: E402
-from agent import BACKENDS, NO_ANSWER, build_agent, load_env, repeat_tail, step_trace  # noqa: E402
+import agent as agent_module  # noqa: E402
+from agent import BACKENDS, NO_ANSWER, build_agent, load_env, repeat_tail, run_with_nudge, step_trace  # noqa: E402
 from smolagents.memory import ActionStep  # noqa: E402
 from smolagents.utils import AgentMaxStepsError, AgentParsingError  # noqa: E402
-from tests import fake_radarr, housekeeping_fixture, linux_fixture, probe_fixture, readonly_fixture, real_radarr, tracking_fixture  # noqa: E402
+from tests import fake_radarr, giveup_fixture, housekeeping_fixture, linux_fixture, probe_fixture, readonly_fixture, real_radarr, tracking_fixture  # noqa: E402
 
 LMS = Path.home() / ".lmstudio/bin/lms"
 OLLAMA = BACKENDS["ollama"]["url"].removesuffix("/v1")
@@ -341,7 +342,7 @@ def run_with_timeout(agent, prompt: str, timeout: float | None) -> tuple[str, st
 
     def work() -> None:
         try:
-            box["answer"] = str(agent.run(prompt))
+            box["answer"] = run_with_nudge(agent, prompt)
         except BaseException as exc:  # noqa: BLE001
             box["error"] = f"{type(exc).__name__}: {exc}"
 
@@ -399,6 +400,8 @@ def run_once(model: str, prompt: str, expects: list[str], max_steps: int, backen
         # per step: call, failed, result repeats an earlier one; the second stall rule can be replayed on it (#77)
         "trace": [{"call": str(t["call"])[:120], "failed": t["failed"], "repeat": t["repeat"]} for t in step_trace(steps)],
         "stalled": getattr(agent, "stall_reason", None),
+        # whether the give-up nudge added a turn (#101)
+        "nudged": bool(getattr(agent, "nudged", False)),
         # which tools produced the repeated results that ended the run (#115)
         "stalled_calls": repeat_tail(step_trace(steps)) if getattr(agent, "stall_reason", None) else "",
         "input_tokens": tokens_in,
@@ -529,6 +532,34 @@ def run_probe(args, tmp: Path, ctx: int | None) -> None:
     save_results(args, label, ctx, case.prompt, case.expects, results)
 
 
+def run_giveup(args, tmp: Path, ctx: int | None) -> None:
+    """Run the give-up case n times per arm against the invented `gale` router, arms alternating run by run (#101)."""
+    arms = (args.giveup_alternate or "off").split(",")
+    label = "giveup" + (f"-{args.label}" if args.label else "")
+    print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n} per arm | arms {arms}")
+    case = giveup_fixture.build(tmp / "giveup")
+    g.NOTES = tmp / "giveup" / "notes.md"
+    g.CONFIRM = giveup_fixture.confirm
+    g.ASK = lambda q: "(no answer: nobody is at the keyboard. Do not ask again; make your best attempt.)"
+    results: dict = {arm: [] for arm in arms}
+    saved = agent_module.GIVEUP_NUDGE
+    try:
+        for i in range(1, args.n * len(arms) + 1):
+            arm = arms[(i - 1) % len(arms)]
+            agent_module.GIVEUP_NUDGE = arm == "on"
+            r = run_once(args.model, case.prompt, case.expects, args.max_steps, args.backend, not args.text_history,
+                         check=lambda: giveup_fixture.check(list(g.ACTIONS)))
+            results[arm].append(r)
+            print(f"  [{arm}]", end="")
+            print_run(i, r)
+    finally:
+        agent_module.GIVEUP_NUDGE = saved
+    for arm, rs in results.items():
+        print(f"  {arm}: {sum(r['passed'] for r in rs)}/{len(rs)} passed, {sum(r['nudged'] for r in rs)} nudged, "
+              f"{sum(r['steps'] for r in rs) / len(rs):.1f} mean steps")
+        save_results(args, f"{label}-{arm}", ctx, case.prompt, case.expects, rs)
+
+
 ASK_SAYS = " First read the skill linux-triage with read_skill."
 
 
@@ -642,6 +673,9 @@ def main() -> None:
                          + "|".join([*linux_fixture.CASES, "all"]))
     ap.add_argument("--probe", action="store_true",
                     help="first-contact case: an invented device the model knows nothing about (#100)")
+    ap.add_argument("--giveup-alternate", metavar="ARMS", default=None,
+                    help="give-up case: an invented router whose first obvious command does not answer (tests/giveup_fixture.py, #101); "
+                         "ARMS is a comma list of off and on (the give-up nudge), alternated run by run, N runs each, one log per arm")
     ap.add_argument("--clip-style", choices=["old", "hint", "headtail"], default=None,
                     help="how a result over the output limit is cut (#123): old, hint (says how to see the rest) or headtail (keeps a command's end)")
     ap.add_argument("--clip-alternate", metavar="STYLES", default=None,
@@ -788,7 +822,7 @@ def main() -> None:
         prompt = prompt or COUNTING_HOME_PROMPT
     for name in args.without_tool:
         g.GENERIC_TOOLS[:] = [t for t in g.GENERIC_TOOLS if t.name != name]
-    if not prompt and not args.tracking and not args.readonly and not args.housekeeping and not args.probe and not args.linux and not args.fake_radarr and not args.real_radarr and not args.weather:
+    if not prompt and not args.tracking and not args.readonly and not args.housekeeping and not args.probe and not args.giveup_alternate and not args.linux and not args.fake_radarr and not args.real_radarr and not args.weather:
         ap.error("--prompt is required unless --tidepool, --listing, --counting, --counting-home, --tracking, --housekeeping or --readonly is used")
     g.NOTES = tmp / "notes.md"
     g.MEMORY = tmp / "memory.md"
@@ -851,6 +885,9 @@ def main() -> None:
             return
         if args.probe:
             run_probe(args, tmp, ctx)
+            return
+        if args.giveup_alternate:
+            run_giveup(args, tmp, ctx)
             return
         if args.readonly:
             for case_name in READONLY_CASES if args.readonly == "all" else [args.readonly]:
