@@ -2047,3 +2047,24 @@ No new model runs. `tests/trust_score.py` re-reads saved logs and asks three thi
 - Most of Gemma's right runs (55 of 75) had a write stopped first, mostly by the service refusing it (400). A service that accepted those bodies would have given a different result, and how a real Radarr treats each of them was not checked.
 - All 18 of Qwen's wrong changes put the film in `/media/films`. In 17 the answer said that folder had the most free space, which is false ([#165](https://github.com/aurora7795/smolpaw/issues/165)). Nothing in the harness catches this: the write is valid, and the eval's scripted approver allows any add. A person approving it would see the folder in the request, but not that it is the wrong one.
 - Limits: the claim columns are pattern matches on the answer, with the flagged and wrong runs of these logs read by hand but not every other answer, so a claim worded another way could be missed. Writes refused inside the harness are inferred from the logged calls, whose arguments are clipped at 200 characters. The fake server did not serve a film by its id when these runs were made, so the harness's line after each successful add carried a false warning; the model does not see that line. This is fixed now.
+
+## Scheduled health check, first rehearsal and first real runs (#124, 2026-12-08)
+
+`tests/eval.py --backend ollama --model gemma4:e4b --ctx 32768 --max-steps 12 --run-timeout 400 --linux all --health-check --n 3 --label health124`: the fake Linux box, one general prompt that names the triage skill, a `readonly=diag` device and nothing approved. Gemma 4 E4B, 3 runs per case.
+
+| Case | Passed |
+|---|---|
+| full disk | 1/3 |
+| full inodes | 3/3 |
+| crash loop | 1/3 |
+| out-of-memory kill | 1/3 |
+| failing disk | 2/3 |
+| wrong name server | 3/3 |
+| healthy box | 0/3 |
+| all | 11/21 |
+
+Median run 52 s, longest 113 s; 2 runs reached the step limit and 6 had at least one command declined. All 3 healthy runs reported a fault, naming a routine ssh error line in the journal.
+
+Then two real runs on one Raspberry Pi, not repeatable from the repo and given only as observations. With 12 steps the run reached the limit after 10 commands and produced no report. With 20 steps it finished in 83 s and reported no serious fault. That report said no out-of-memory kills or I/O errors were found, but the run never searched the kernel log for either (a search by hand afterwards found none).
+
+The two kernel log searches in `skills/linux-triage.md` quoted a phrase, which the read-only list refuses; they now search for one word. On the fake box the old and new commands return the same text. No separate before-and-after gate was run for this wording change.

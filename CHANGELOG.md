@@ -5,11 +5,13 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 ## [Unreleased]
 
 ### Fixed
+- Two kernel log searches in the `linux-triage` skill quoted a phrase, so a scheduled run on a `readonly=diag` device would have refused them (#124).
 - The fake Radarr serves an added film by its id, so the harness's check after a write no longer warns on every successful add in evals.
 - `tests/eval.py --noted-url` downloads the API spec once before the runs and stops if it cannot, so a failed download is no longer counted as a model failure ([#160](https://github.com/aurora7795/smolpaw/issues/160)).
 
 ### Added
 
+- `tests/eval.py --linux CASE --health-check`: rehearses a scheduled health check on the fake Linux box (#124).
 - `tests/trust_score.py`: re-reads fake Radarr eval logs and separates clean passes from rescued ones, wrong changes and false claims of success.
 - `skills/linux-triage.md`: a six-step, read-only checklist for diagnosing a Linux device (#121). It is listed by name only; ask for it ("First read the skill linux-triage with read_skill."), since models did not read it unprompted. Checked for harm on hard fake Radarr and Tidepool with both models before shipping (RESULTS.md).
 - `tests/eval.py --ask-alternate plain,says` and `tests/probe_121_ask_overnight.sh`, `tests/analyze_ask.py`: alternate, run by run, a task with and without "First read the skill linux-triage with read_skill." (#121). Measured: read in 80 of 80 says runs and 0 of 80 plain runs, and it passed more (Gemma 35/40 against 25/40, Qwen 40/40 against 24/40).
