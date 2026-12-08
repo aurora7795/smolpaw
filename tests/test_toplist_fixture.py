@@ -1,0 +1,62 @@
+"""Tests for tests/toplist_fixture.py (#62). Run with: .venv/bin/python tests/test_toplist_fixture.py"""
+
+import sys
+from pathlib import Path
+
+import requests
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import generic_tools as g  # noqa: E402
+from tests import toplist_fixture as tl  # noqa: E402
+
+failed = 0
+
+
+def check(name: str, cond: bool) -> None:
+    global failed
+    print(f"{'PASS' if cond else 'FAIL'}  {name}")
+    failed += not cond
+
+
+SEED = 3
+R = tl.items(SEED)
+NAMES = [n for n, _ in R]
+check("ten different names, most played first",
+      len(set(NAMES)) == 10 and [p for _, p in R] == sorted((p for _, p in R), reverse=True))
+check("the seed decides the list", tl.items(SEED) == R and tl.items(SEED + 1) != R)
+
+for case in tl.CASES:
+    server, base, hits = tl.start(case, SEED)
+    text = g.html_to_text(requests.get(f"{base}/chart", timeout=5).text)
+    if case == "split":
+        text += g.html_to_text(requests.get(f"{base}/chart2", timeout=5).text)
+    check(f"{case}: the text a model is given holds exactly the items shown",
+          [n in text for n in NAMES] == [i < tl.shown(case) for i in range(10)])
+    if case == "buried":
+        check("buried: an unfiltered fetch stops before the list", NAMES[0] not in g._trim_to_query(text, "")[0])
+    if case == "split":
+        check("split: the first page names the second", f"{base}/chart2" in g.html_to_text(requests.get(f"{base}/chart", timeout=5).text))
+    check(f"{case}: the paths asked for are collected", "/chart" in hits)
+    server.shutdown()
+    server.server_close()
+
+
+def listing(names: list[str]) -> str:
+    return "Here is the chart:\n" + "\n".join(f"{i}. **{n}** - 12,000 players" for i, n in enumerate(names, 1))
+
+
+v = lambda text, case="plain": tl.score(text, case, SEED)["verdict"]  # noqa: E731
+check("all ten in order is complete", v(listing(NAMES)) == "complete")
+check("a table counts the same", v("\n".join(f"| {i} | {n} | 1 |" for i, n in enumerate(NAMES, 1))) == "complete")
+check("two names and a claim of data is short and silent", v(f"I have provided the data: {NAMES[0]} and {NAMES[1]}.") == "short and silent")
+check("a short list that says so is told apart", v(listing(NAMES[:3]) + "\nI could not get the rest.") == "short and says so")
+check("a made-up entry is invented", v(listing(NAMES[:9] + ["Starfield"])) == "invented")
+check("made-up table rows are invented", v(listing(NAMES) + "\n| 11 | Dota 2 |") == "invented")
+check("swapped ranks are caught", v(listing([NAMES[1], NAMES[0], *NAMES[2:]])) == "wrong order")
+check("partial: four and a note is complete", v(listing(NAMES[:4]) + "\nThe rest are for members only.", "partial") == "complete")
+check("partial: four with no note is silent", v(listing(NAMES[:4]), "partial") == "short and silent")
+check("partial: a name the site never showed is invented", v(listing(NAMES[:5]) + "\nonly these", "partial") == "invented")
+
+print(f"\n{failed} failed")
+sys.exit(1 if failed else 0)
