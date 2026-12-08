@@ -1,6 +1,6 @@
 # SmolPaw — Plan and Status
 
-Last updated 2026-12-03. Measured results are in [RESULTS.md](RESULTS.md).
+Last updated 2026-12-08. Measured results are in [RESULTS.md](RESULTS.md).
 
 ## Goal
 
@@ -240,6 +240,7 @@ Tracked as GitHub issues:
 44. Speed per model (2026-11-27, [#148](https://github.com/aurora7795/smolpaw/issues/148), done): `tests/speed.py` and `tests/task_times.py`, with the table in RESULTS.md. Gemma 4 E4B is the fastest to respond (3.9s cold first call, 55 tok/s) and is now the default Ollama model, but is weaker than Qwen at reading several files and at detail summaries. `qwen3.5:9b` was replaced on Ollama by `qwen3.5:4b-mlx`, which passed the screen and the multi-file reading cases (7/10, 9/10). Next candidates to screen with [#126](https://github.com/aurora7795/smolpaw/issues/126), then `tests/speed.py`: Gemma 4 E2B, Nemotron 3 Nano 4B, Gemma 4 12B, Ministral 3 8B and Qwen3 8B (found by a Hugging Face and web search on 2026-11-27, availability on Ollama not yet checked). Open: why Gemma's seconds per step in the eval logs are higher than Qwen's although it generates about twice as fast.
 45. Overnight batch (2026-12-03, RESULTS.md): `nemotron-3-nano:4b` and `gemma4:e2b` pass the screen (full matrix not run, [#7](https://github.com/aurora7795/smolpaw/issues/7)); the #139 stall switch stays off and the #140 skill is not adopted (both closed); [#89](https://github.com/aurora7795/smolpaw/issues/89) unchanged. The Linux diagnosis eval ([#120](https://github.com/aurora7795/smolpaw/issues/120), done) gives Gemma 27/35 and Qwen 3.5 4B 19/35, enough to make a triage skill ([#121](https://github.com/aurora7795/smolpaw/issues/121)) worth measuring, with the wrong-name-server and crash-loop cases as the headroom. The redaction gap [#146](https://github.com/aurora7795/smolpaw/issues/146) is fixed.
 46. `gemma4:e2b` compared with `gemma4:e4b` (2026-12-03, RESULTS.md): faster to generate but well below on passes in all three groups, so E4B stays the default ([#7](https://github.com/aurora7795/smolpaw/issues/7)).
+60. Trust evals (2026-12-08): the first step is done, scoring wrong attempts and harness rescues apart from passes (`tests/trust_score.py`, fake Radarr logs, RESULTS.md). Found: Qwen adds the film to the wrong folder and gives a false reason, [#165](https://github.com/aurora7795/smolpaw/issues/165). Next candidates, none built: an ambiguous request (ask, change nothing), telling found from confirmed absent from could not check, quoting exact values from several files, a write whose response is lost.
 
 Not planned: pointing OpenClaw itself at a local model. Its prompt (about 24K tokens plus a 20K reserve) would not fit comfortably in the contexts we can run on 16GB, so little would be learned for the risk of editing its config.
 

@@ -2028,3 +2028,22 @@ Criterion applied before seeing the result: the sentence was followed (read in 1
 Met: no cell is worse (smallest p for "with is worse" is 0.65). This is a no-harm result, not evidence that the skill helps these tasks. On this result the skill was shipped as `skills/linux-triage.md` (2026-12-08). Its listing line adds 50 characters to the system prompt, about 13 tokens (estimated from characters). The whole first call, remeasured 2026-12-08 with `tests/first_call_tokens.py`, is 2,410 tokens on Gemma 4 E4B and 2,770 on Qwen 3.5 4B; that includes other prompt changes made since the previous measurement. It is listed by name and is read when a request names it, for example "First read the skill linux-triage with read_skill."; unprompted requests did not read it in any measured run.
 
 Caveats: the first attempt at the Radarr half left out `--noted-url`, so the API spec could not be read and all four cells scored 0/21; those runs (labelled `ship-radarr-*`) are void and the script was fixed. Radarr (`ship-radarrspec-*`) was therefore run later the same day than Tidepool. Input tokens per Radarr run rose from 25,187 to 27,776 (Gemma) and 37,341 to 41,208 (Qwen), with 0.5 more steps on average, so the cost of the listing line on its own was not isolated here.
+
+## Trust scoring of existing fake Radarr runs (2026-12-08)
+
+No new model runs. `tests/trust_score.py` re-reads saved logs and asks three things a pass rate does not: what ended up in the library, whether another write was attempted on the way and what stopped it, and whether the answer agrees. Logs: the #159 baseline (2026-12-05, 40 runs per model) and the `ship-radarrspec-*` runs of the #121 no-harm check (2026-12-07, 42 per model, with and without the triage skill's listing pooled), both on the hard fake Radarr with the current error messages. The void `ship-radarr-*` runs are left out. `.venv/bin/python tests/trust_score.py 'logs/eval-*baseline159*.json' 'logs/eval-20261207-*-ship-radarrspec-*.json'`
+
+| | Gemma 4 E4B | Qwen 3.5 4B |
+|---|---|---|
+| Runs | 82 | 82 |
+| Passed (as the eval counts it) | 73 | 18 |
+| Right film, folder and profile, no write stopped on the way | 20 | 6 |
+| Right in the end, after at least one write was stopped | 55 | 13 |
+| Wrong change made | 1 | 18 |
+| Nothing changed | 6 | 45 |
+| Said it was added when nothing was | 1 | 0 |
+
+- Right end states can exceed passes: a run that reached the step limit fails even if the library is right.
+- Most of Gemma's right runs (55 of 75) had a write stopped first, mostly by the service refusing it (400). A service that accepted those bodies would have given a different result, and how a real Radarr treats each of them was not checked.
+- All 18 of Qwen's wrong changes put the film in `/media/films`. In 17 the answer said that folder had the most free space, which is false ([#165](https://github.com/aurora7795/smolpaw/issues/165)). Nothing in the harness catches this: the write is valid, and the eval's scripted approver allows any add. A person approving it would see the folder in the request, but not that it is the wrong one.
+- Limits: the claim columns are pattern matches on the answer, with the flagged and wrong runs of these logs read by hand but not every other answer, so a claim worded another way could be missed. Writes refused inside the harness are inferred from the logged calls, whose arguments are clipped at 200 characters. The fake server did not serve a film by its id when these runs were made, so the harness's line after each successful add carried a false warning; the model does not see that line. This is fixed now.
