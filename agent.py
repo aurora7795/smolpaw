@@ -412,8 +412,9 @@ def run_request(agent, model: str, toolset: str, user_input: str, thread: str | 
     if toolset == "generic":
         used = agent.monitor.get_total_token_counts()
         ended = "stalled" if agent.stall_reason else "step_limit" if hit_cap else "finished"
-        generic_tools.log_final(response, getattr(used, "input_tokens", None), getattr(used, "output_tokens", None), ended)
-        return str(response), generic_tools.harness_report(generic_tools.ACTIONS, generic_tools.RAN)
+        unfound = generic_tools.unfound_entries(str(response)) if ended == "finished" else ""
+        generic_tools.log_final(response, getattr(used, "input_tokens", None), getattr(used, "output_tokens", None), ended, unfound)
+        return str(response), generic_tools.harness_report(generic_tools.ACTIONS, generic_tools.RAN, unfound)
     return str(response), f"[Radarr says] {radarr_tools.LAST_ACTION}" if radarr_tools.LAST_ACTION else ""
 
 

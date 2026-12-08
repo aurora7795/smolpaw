@@ -259,22 +259,85 @@ def start_log(model: str, prompt: str, thread: str | None = None, schedule: str 
 
 
 def log_final(answer: object, input_tokens: int | None = None, output_tokens: int | None = None,
-              outcome: str | None = None) -> None:
+              outcome: str | None = None, unfound: str = "") -> None:
     """Close the run log; token totals (when the caller has them) feed the web page's run summary."""
     extra = {} if input_tokens is None else {"input_tokens": input_tokens, "output_tokens": output_tokens or 0}
     if outcome:
         extra["outcome"] = outcome  # finished, step_limit or stalled
     if RAN:
         extra["ran"] = list(RAN)
+    if unfound:
+        extra["unfound"] = unfound
     _log("final", answer=str(answer), actions=list(ACTIONS), **extra)
 
 
-def harness_report(actions: list[str], ran: list[str]) -> str:
-    """The harness's own account of a run: what changed, then the read-only commands behind the answer (#166)."""
+def harness_report(actions: list[str], ran: list[str], unfound: str = "") -> str:
+    """The harness's own account of a run: what changed, any listed entries that were not in what was read (#169),
+    then the read-only commands behind the answer (#166)."""
     text = "[Harness says]\n  " + ("\n  ".join(actions) or "no changes made")
+    if unfound:
+        text += f"\n  {unfound}"
     if ran:
         text += f"\n  read-only commands run ({len(ran)}):\n    " + "\n    ".join(ran)
     return text
+
+
+WEB_READERS = {"fetch_page", "web_search", "http_request"}
+READ_WEB = False  # whether this request used one of them, so a list in the answer has something to be checked against
+_SMALL_WORDS = {"of", "the", "and", "a", "an", "in", "on", "for", "to", "at", "de", "vs"}
+_LIST_ITEM = re.compile(r"^\s*(?:(?:\*\*)?#?\d{1,3}[.)]|[-*\u2022])\s+(.+)$")
+_INLINE_MARK = re.compile(r"(?:^|(?<=[\s,;:]))\d{1,2}[.)]\s+")
+_NAME_ENDS = re.compile(r" [-\u2013\u2014] |: | \(| \||, |\. ")
+
+
+def _list_entries(answer: str) -> list[str]:
+    """The names an answer lists: numbered or bulleted lines, a sentence numbered 1. 2. 3., and table rows."""
+    items: list[str] = []
+    lines = answer.splitlines()
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith("|"):
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            divider = lambda s: bool(re.fullmatch(r"[\s|:-]+", s))  # noqa: E731
+            if divider(line) or (i + 1 < len(lines) and divider(lines[i + 1])):  # the rule under a header, or the header
+                continue
+            items.append(next((c for c in cells if re.search("[A-Za-z]", c)), ""))
+        elif len(_INLINE_MARK.findall(line)) >= 3:
+            items += _INLINE_MARK.split(line)[1:]
+        elif m := _LIST_ITEM.match(line):
+            items.append(m.group(1))
+    names = []
+    for item in items:
+        name = _NAME_ENDS.split(item.replace("**", "").replace("`", "").strip(), maxsplit=1)[0].strip(" .,;:*_")
+        words = _TOKEN.findall(name)
+        titled = all(w[0].isupper() or w[0].isdigit() or w.lower() in _SMALL_WORDS or w == "s" for w in words)
+        if 1 <= len(words) <= 8 and titled and any(w[0].isupper() for w in words):  # a name, not a sentence of advice
+            names.append(name)
+    return names
+
+
+def unfound_entries(answer: str) -> str:
+    """A note naming listed entries with a word that appeared in nothing the model was shown this request (#169).
+
+    Qwen filled gaps in a page with made-up entries. One unfound entry is often a rewording, so two are needed.
+    """
+    if not READ_WEB:
+        return ""
+    names = _list_entries(answer)
+    with _SEEN_LOCK:
+        seen = set(SEEN_TOKENS)
+
+    def known(word: str) -> bool:
+        w = word.lower()
+        if w in _SMALL_WORDS or w in seen or w + "s" in seen or (w.endswith("s") and w[:-1] in seen):
+            return True
+        return len(w) >= 4 and any(w in token for token in seen)  # table cells arrive run together: "96thoppenheimernolan"
+
+    missing = [n for n in names if not all(known(w) for w in _TOKEN.findall(n))]
+    if len(missing) < 2:
+        return ""
+    shown = "; ".join(_visible(_redact(n), one_line=True)[:60] for n in missing[:5])
+    more = f"; and {len(missing) - 5} more" if len(missing) > 5 else ""
+    return f"CHECK: {len(missing)} of {len(names)} listed entries were not in anything read this run: {shown}{more}"
 
 
 def _record_ran(device: str, command: str, result: str) -> None:
@@ -303,6 +366,8 @@ def note_seen(text: str) -> None:
 
 def reset_seen(*texts: str) -> None:
     """Start a new request's seen set from what the model was told up front (request, earlier turns, notes, skills)."""
+    global READ_WEB
+    READ_WEB = False
     with _SEEN_LOCK:
         SEEN_TOKENS.clear()
     for text in texts:
@@ -344,8 +409,9 @@ def _unseen_ids(url: str, data: Any) -> list[str]:
 def _remember(fn):
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
-        global LAST_RESULT
+        global LAST_RESULT, READ_WEB
         result = fn(*args, **kwargs)
+        READ_WEB = READ_WEB or fn.__name__ in WEB_READERS
         LAST_RESULT = f"{fn.__name__}: {result}"[:1500]
         note_seen(str(result))
         return result
