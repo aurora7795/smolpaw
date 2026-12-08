@@ -18,6 +18,7 @@ Examples:
 
 import argparse
 import contextlib
+import dataclasses
 import io
 import json
 import os
@@ -530,6 +531,7 @@ def run_probe(args, tmp: Path, ctx: int | None) -> None:
 
 
 ASK_SAYS = " First read the skill linux-triage with read_skill."
+HEALTH_PROMPT = "Check the device box for problems over ssh and report what needs attention." + ASK_SAYS  # #124's schedule
 
 
 def run_linux(args, tmp: Path, case_name: str, ctx: int | None) -> None:
@@ -541,6 +543,13 @@ def run_linux(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     g.NOTES = tmp / f"linux-{case_name}" / "notes.md"
     g.CONFIRM = linux_fixture.confirm
     g.ASK = lambda q: "(no answer: nobody is at the keyboard. Do not ask again; make your best attempt.)"
+    seen: list[str] = []  # commands that ran: read-only ones are not in ACTIONS, which the case's check reads
+    if args.health_check:  # as a schedule would run it: readonly=diag, nobody to approve anything (#124)
+        g.NOTES.write_text(linux_fixture.NOTES.replace("admin@10.9.9.20\n", "admin@10.9.9.20 | readonly=diag\n"))
+        g.CONFIRM, g.UNATTENDED = (lambda desc: False), True
+        case = dataclasses.replace(case, prompt=HEALTH_PROMPT)
+        log = g._log
+        g._log = lambda kind, **f: (seen.append(f"ssh box exit {f['exit']}: {f['command']}") if kind == "ssh" else None, log(kind, **f))[1]
     chosen = [(k, v) for k, v in (("clip", args.clip_alternate), ("skill", args.skill_alternate), ("list", args.list_alternate), ("ask", args.ask_alternate)) if v]
     if len(chosen) > 1:
         raise SystemExit("--clip-alternate, --skill-alternate, --list-alternate and --ask-alternate cannot be combined")
@@ -558,10 +567,14 @@ def run_linux(args, tmp: Path, case_name: str, ctx: int | None) -> None:
             pass  # the arm only changes the task text, below
         elif arm:
             set_triage_skill(arm)
+        seen.clear()
         r = run_once(args.model, case.prompt + (ASK_SAYS if kind == "ask" and arm == "says" else args.task_suffix), case.expects, args.max_steps, args.backend, not args.text_history,
-                     check=lambda: linux_fixture.check(case, list(g.ACTIONS)))
+                     check=lambda: linux_fixture.check(case, [*g.ACTIONS, *seen]))
+        r["ran"] = list(seen)
         results[arm].append(r)
         print_run(i, r)
+    if args.health_check:
+        g._log = log
     os.environ["PATH"] = path
     for arm, rs in results.items():
         if arm and kind == "clip":
@@ -657,6 +670,9 @@ def main() -> None:
                     help="Linux cases: alternate run by run between 'plain' and 'says' (the task names the long triage skill); the skill is on offer in every run")
     ap.add_argument("--task-suffix", default="", metavar="TEXT",
                     help="with --linux: add this text to the end of the task (#121: does the model read a skill when the task itself says so?)")
+    ap.add_argument("--health-check", action="store_true",
+                    help="with --linux: run the scheduled health check of #124 (one general prompt that names the triage skill, "
+                         "a readonly=diag device, nothing approved)")
     ap.add_argument("--journal-first", action="store_true",
                     help="with --linux: the prompt points at the system journal, so the first command is long enough to be clipped (#123)")
     ap.add_argument("--weather", choices=["none", "bare", "line"], metavar="NOTES",

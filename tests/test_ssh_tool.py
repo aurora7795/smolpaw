@@ -8,6 +8,7 @@ connects to anything and never touches the real notes.md, .env or logs/.
 
 import os
 import stat
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -183,6 +184,14 @@ for _good in ALLOWED:
     if not rro.is_read_only(_good):
         print("  not allowed:", repr(_good))
 check("every listed diagnostic command is allowed", all(rro.is_read_only(c) for c in ALLOWED))
+# The shipped triage skill must work in a scheduled run, where anything off the list is declined (#124).
+SKILL = (Path(__file__).parent.parent / "skills" / "linux-triage.md").read_text()
+STEPS = SKILL.split("Rules:")[0]
+COMMANDS = [c.replace("UNIT", "nginx").replace("DISK", "sda") for c in re.findall(r"`([^`]+)`", STEPS)
+            if c.split()[0] in ("systemctl", "journalctl", "df", "free", "lsblk", "smartctl", "cat", "ip", "nslookup")]
+check("the triage skill's commands are found", len(COMMANDS) >= 12)
+check("every command in the triage skill runs without asking on a readonly=diag device",
+      [c for c in COMMANDS if not rro.is_read_only(c)] == [])
 for _why, _cmds in REFUSED.items():
     _leaked = [c for c in _cmds if rro.is_read_only(c)]
     if _leaked:

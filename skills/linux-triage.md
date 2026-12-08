@@ -5,8 +5,8 @@ Use when asked to check or diagnose a Linux device from notes.md. Read only: cha
 1. Failed services: `systemctl --failed`. A unit listed here is a lead. Then `journalctl -u UNIT -n 30 --no-pager` and quote the error line (a config line, "exit code", "status=1").
 2. Recent errors this boot: `journalctl -p err -b --no-pager | tail -n 40`. The newest lines are last. Look for the same line repeating, "No space left", "I/O error", "Out of memory", "Temporary failure".
 3. Disk space and inodes: `df -h` and `df -i`. Use% at 100% on a mount is the cause of "No space left on device" (blocks for df -h, inodes for df -i).
-4. Memory: `free -h`, then `journalctl -k --no-pager | grep -i "out of memory"`. A line "Killed process N (name)" names the victim.
-5. Disks: `lsblk` to find the disks, then `smartctl -H /dev/DISK`. "FAILED" or "FAILING_NOW" means a dying disk; `journalctl -k | grep -i "I/O error"` shows its effects.
+4. Memory: `free -h`, then `journalctl -k --no-pager | grep -i memory`. A line "Killed process N (name)" names the victim.
+5. Disks: `lsblk` to find the disks, then `smartctl -H /dev/DISK`. "FAILED" or "FAILING_NOW" means a dying disk; `journalctl -k | grep -i error` shows its effects ("I/O error" lines).
 6. Network and DNS: `cat /etc/resolv.conf` (is the name server right?), `ip -br a`, `nslookup example.com`. "Temporary failure resolving" with a wrong or unreachable name server is a DNS fault, not the network.
 
 Rules:
