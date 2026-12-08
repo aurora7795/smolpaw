@@ -992,7 +992,12 @@ def http_request(method: str, url: str, body: str = "") -> str:
     _log("http", method=method, url=url, status=r.status_code)
     if _looks_like_html(r) and not _is_service(url):
         # An ordinary web page: give the model its text, not the markup.
-        return _clip(_redact(f"HTTP {r.status_code} (web page converted to text)\n{html_to_text(r.text)}"))
+        head = f"HTTP {r.status_code} (web page converted to text)\n"
+        page = _redact(html_to_text(r.text))
+        if len(head) + len(page) <= MAX_OUT:
+            return head + page
+        keep = MAX_OUT - len(head)
+        return f"{head}{page[:keep]}\n... [truncated, {len(page)} chars total: call fetch_page with offset={keep} to read on]"
     if _looks_like_html(r):
         # A service from the notes answering with HTML means a wrong API path (its web UI).
         return (
@@ -1003,19 +1008,30 @@ def http_request(method: str, url: str, body: str = "") -> str:
     return _clip(_redact(f"HTTP {r.status_code}\n{r.text}"))
 
 
-def _trim_to_query(text: str, query: str, max_chars: int = 2500) -> tuple[str, int]:
-    """Trim page text to excerpts matching query, with surrounding line context. Returns (result_text, hit_count)."""
+def _trim_to_query(text: str, query: str, max_chars: int = 2500, offset: int = 0) -> tuple[str, int]:
+    """Trim page text to excerpts matching query, with surrounding line context. Returns (result_text, hit_count).
+
+    `offset` starts part-way down, so a model can read past the cut (#168). Redact `text` first: a slice can split a key.
+    """
     query = query.strip()
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     if not lines:
         return "(empty page)", 0
     title = lines[0] if lines[0].startswith("Title: ") else ""
+    content = "\n".join(lines)
+    total = len(content)
+    offset = max(offset, 0)
+    if offset >= total:
+        return f"[offset {offset} is past the end of the page ({total} characters)]", 0
 
     if not query:
-        content = "\n".join(lines)
-        if len(content) > max_chars:
-            content = content[:max_chars] + f"\n... [trimmed to {max_chars} chars]"
-        return content, 0
+        end = min(offset + max_chars, total)
+        if offset == 0 and end == total:
+            return content, 0
+        more = f"call fetch_page again with offset={end} to read on" if end < total else "end of page"
+        return f"{content[offset:end]}\n[characters {offset}-{end} of {total}; {more}]", 0
+    if offset:
+        lines = content[offset:].splitlines()
 
     q_lower = query.lower()
     q_words = [w for w in re.findall(r"\w+", q_lower) if len(w) > 1]
@@ -1042,8 +1058,8 @@ def _trim_to_query(text: str, query: str, max_chars: int = 2500) -> tuple[str, i
 
     included_indices = set()
     for idx in matching_indices:
-        for offset in range(-1, 2):
-            target = idx + offset
+        for step in range(-1, 2):
+            target = idx + step
             if 0 <= target < len(lines):
                 included_indices.add(target)
     if title:
@@ -1063,18 +1079,20 @@ def _trim_to_query(text: str, query: str, max_chars: int = 2500) -> tuple[str, i
     formatted_blocks = ["\n".join(lines[i] for i in b) for b in blocks]
     result = "\n\n...\n\n".join(formatted_blocks)
     if len(result) > max_chars:
-        result = result[:max_chars] + f"\n... [trimmed to {max_chars} chars]"
+        result = result[:max_chars] + (f"\n... [trimmed to {max_chars} chars; to read the page in order, call fetch_page "
+                                       f"with no query and offset={offset + max_chars}]")
     return result, len(matching_indices)
 
 
 @tool
 @_remember
-def fetch_page(url: str, query: str = "") -> str:
+def fetch_page(url: str, query: str = "", offset: int = 0) -> str:
     """Fetch a web page and return the text matching a query, so large pages do not flood memory. Use this instead of reading an entire page when looking for specific information.
 
     Args:
         url: Web page URL (http:// or https://).
         query: Words or phrase to search for on the page. If omitted, returns the page title and top text.
+        offset: Character to start from. A cut page ends with a note giving the next offset.
     """
     if not url.startswith(("http://", "https://")):
         return "ERROR: URL must start with http:// or https://"
@@ -1099,9 +1117,9 @@ def fetch_page(url: str, query: str = "") -> str:
             "Find the real endpoint (see the api-discovery skill)."
         )
     text = html_to_text(r.text) if _looks_like_html(r) else r.text
-    result, hits = _trim_to_query(text, query)
-    shown = _redact(result)
-    _log("fetch_page", url=url, query=query, status=r.status_code, hits=hits,
+    shown, hits = _trim_to_query(_redact(text), query, offset=offset)
+    result = shown
+    _log("fetch_page", url=url, query=query, offset=offset, status=r.status_code, hits=hits,
          result=f"{hits} hits" if query.strip() else f"{len(result)} chars", text=shown[:LOG_FETCHED])
     _show(f"fetch_page {url}", _clip(shown))
     return _clip(shown)

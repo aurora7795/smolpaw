@@ -108,6 +108,11 @@ hello
     "name": "fetch_page",
     "parameters": {
       "properties": {
+        "offset": {
+          "description": "Character to start from. A cut page ends with a note giving the next offset.",
+          "nullable": true,
+          "type": "integer"
+        },
         "query": {
           "description": "Words or phrase to search for on the page. If omitted, returns the page title and top text.",
           "nullable": true,

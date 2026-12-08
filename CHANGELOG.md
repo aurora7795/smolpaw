@@ -5,6 +5,8 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 ## [Unreleased]
 
 ### Fixed
+- `fetch_page` could not read past its first 2,500 characters. It now takes an `offset`, and a cut page (also a web page cut by `http_request`) says which one reads on ([#168](https://github.com/aurora7795/smolpaw/issues/168)).
+- A key split by a page cut could escape redaction in `fetch_page`; the whole page is now redacted before it is cut.
 - `tests/eval.py --without-tool` now takes the tool off the built agent. `web_search` and `ssh_run` were put back by `build_agent`, so the option had no effect on them.
 - Two kernel log searches in the `linux-triage` skill quoted a phrase, so a scheduled run on a `readonly=diag` device would have refused them (#124).
 - The fake Radarr serves an added film by its id, so the harness's check after a write no longer warns on every successful add in evals.
