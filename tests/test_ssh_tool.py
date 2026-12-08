@@ -7,8 +7,9 @@ connects to anything and never touches the real notes.md, .env or logs/.
 """
 
 import os
-import stat
+import json
 import re
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -16,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import generic_tools as g  # noqa: E402
+import web  # noqa: E402
 import secret_store  # noqa: E402
 
 tmp = Path(tempfile.mkdtemp())
@@ -229,6 +231,26 @@ prompts.clear()
 answer["v"] = False
 record.write_text("")
 check("a command that still asks and is declined is not run", "DECLINED" in g.ssh_run("diag", "systemctl restart nginx") and record.read_text() == "")
+
+# What ran without asking is listed under the answer, so a claimed check can be told from a real one (#166).
+g.ACTIONS.clear()
+g.RAN.clear()
+g.ssh_run("diag", "uptime")
+g.ssh_run("diag", "df -h")
+check("read-only commands are listed with their exit codes, and are not counted as changes",
+      g.RAN == ["diag: uptime (exit 0)", "diag: df -h (exit 0)"] and g.ACTIONS == [])
+report = g.harness_report(g.ACTIONS, g.RAN)
+check("the report says nothing changed and then lists the commands",
+      report == "[Harness says]\n  no changes made\n  read-only commands run (2):\n    diag: uptime (exit 0)\n    diag: df -h (exit 0)")
+g.ssh_run("diag", "systemctl restart nginx")
+check("a command that asked and was declined is not listed as run", len(g.RAN) == 2)
+check("without read-only commands the report is as before", g.harness_report([], []) == "[Harness says]\n  no changes made")
+run_log = g.NOTES.parent / "run.jsonl"
+run_log.write_text(json.dumps({"kind": "start", "prompt": "check"}) + "\n")
+g._log_file, saved_log = run_log, g._log_file
+g.log_final("all fine")
+g._log_file = saved_log
+check("a past run on the web page shows the same list", web._run_detail(run_log)["outcome"] == g.harness_report(g.ACTIONS, g.RAN))
 answer["v"] = True
 g.ACTIONS.clear()
 prompts.clear()

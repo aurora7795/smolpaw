@@ -124,6 +124,7 @@ def reset_search_count() -> None:
 
 
 ACTIONS: list[str] = []  # outcomes of side-effecting calls; the harness prints these as ground truth
+RAN: list[str] = []  # read-only ssh commands that ran or were tried, so a report's claims can be checked (#166)
 _log_file: Path | None = None
 
 
@@ -263,7 +264,23 @@ def log_final(answer: object, input_tokens: int | None = None, output_tokens: in
     extra = {} if input_tokens is None else {"input_tokens": input_tokens, "output_tokens": output_tokens or 0}
     if outcome:
         extra["outcome"] = outcome  # finished, step_limit or stalled
+    if RAN:
+        extra["ran"] = list(RAN)
     _log("final", answer=str(answer), actions=list(ACTIONS), **extra)
+
+
+def harness_report(actions: list[str], ran: list[str]) -> str:
+    """The harness's own account of a run: what changed, then the read-only commands behind the answer (#166)."""
+    text = "[Harness says]\n  " + ("\n  ".join(actions) or "no changes made")
+    if ran:
+        text += f"\n  read-only commands run ({len(ran)}):\n    " + "\n    ".join(ran)
+    return text
+
+
+def _record_ran(device: str, command: str, result: str) -> None:
+    """One line of RAN: redacted before it is clipped, and on one line so it cannot pose as harness text."""
+    shown = _visible(_redact(command), one_line=True)
+    RAN.append(f"{device}: {shown if len(shown) <= 150 else shown[:150] + '...'} ({result})")
 
 
 SHOWN_OUTPUT: tuple[str, str] | None = None  # (label, text) of the latest shell, list_dir, fetch_page or web_search result, for the web page
@@ -640,14 +657,20 @@ def ssh_run(device: str, command: str) -> str:
     try:
         r = subprocess.run(argv, capture_output=True, text=True, timeout=SSH_TIMEOUT, env=env, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        if not read_only:
+        if read_only:
+            _record_ran(device, command, "no result: timed out")
+        else:
             ACTIONS.append(f"ssh timed out, outcome unknown: {device}: {command}")
         return f"ERROR: no result after {SSH_TIMEOUT}s." + ("" if read_only else " If the command changes anything, its outcome is unknown.")
     except OSError as exc:
-        if not read_only:
+        if read_only:
+            _record_ran(device, command, "could not run")
+        else:
             ACTIONS.append(f"ssh could not run, outcome unknown: {device}: {command}")
         return f"ERROR: could not run ssh ({exc})."
-    if not read_only:
+    if read_only:
+        _record_ran(device, command, f"exit {r.returncode}")
+    else:
         ACTIONS.append(f"ssh {device} exit {r.returncode}: {command}")
     out = f"exit code {r.returncode}\n{r.stdout}{('[stderr] ' + r.stderr) if r.stderr else ''}"
     _log("ssh", device=device, command=command, exit=r.returncode, output=out[:LOG_OUT], read_only=read_only)
