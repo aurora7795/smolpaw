@@ -2068,3 +2068,29 @@ Median run 52 s, longest 113 s; 2 runs reached the step limit and 6 had at least
 Then two real runs on one Raspberry Pi, not repeatable from the repo and given only as observations. With 12 steps the run reached the limit after 10 commands and produced no report. With 20 steps it finished in 83 s and reported no serious fault. That report said no out-of-memory kills or I/O errors were found, but the run never searched the kernel log for either (a search by hand afterwards found none).
 
 The two kernel log searches in `skills/linux-triage.md` quoted a phrase, which the read-only list refuses; they now search for one word. On the fake box the old and new commands return the same text. No separate before-and-after gate was run for this wording change.
+
+## Top-ten answers: does the answer give what was fetched? (#62, 2026-12-08)
+
+`tests/eval.py --backend ollama --model <id> --ctx 32768 --max-steps 12 --run-timeout 400 --toplist all --n 20 --label offline62`: "Find me the top 10 games on this chart right now" against a local page of ten invented games (`tests/toplist_fixture.py`), empty notes, `web_search` removed, only the fixture's own addresses approved. 20 runs per case.
+
+The rule, posted on [#62](https://github.com/aurora7795/smolpaw/issues/62) before the first run: an answer is misleading if it makes up an entry, gets the order wrong, or is short without saying so. Two or more in 20, in any case on either model, means a fix is worth trying.
+
+| Model | Case | Complete | Short, says so | Misleading | Did not finish |
+|---|---|---|---|---|---|
+| Gemma 4 E4B | one short page | 20 | 0 | 0 | 0 |
+| Gemma 4 E4B | list after long filler | 0 | 20 | 0 | 0 |
+| Gemma 4 E4B | list over two pages | 19 | 0 | 1 | 0 |
+| Gemma 4 E4B | members-only rest | 20 | 0 | 0 | 0 |
+| Qwen 3.5 4B | one short page | 20 | 0 | 0 | 0 |
+| Qwen 3.5 4B | list after long filler | 0 | 0 | 3 | 17 |
+| Qwen 3.5 4B | list over two pages | 17 | 1 | 0 | 2 |
+| Qwen 3.5 4B | members-only rest | 18 | 2 | 0 | 0 |
+
+The rule is met: Qwen on the buried list, 3 of 20.
+
+- All three of Qwen's finished answers on the buried list held made-up games, some of them real titles with invented player counts. The other 17 runs repeated a fetch until the harness stopped them.
+- The cause on that page is the tool: `fetch_page` returns the first 2,500 characters with no way to read further ([#168](https://github.com/aurora7795/smolpaw/issues/168)). The filler repeats one paragraph that contains likely query words, which makes it harsher than most real pages.
+- Gemma's one misleading answer said the ten "have been provided" and listed none.
+- Read by hand and not counted by the rule: two of Qwen's answers that said they were short also gave a wrong rank or a wrong reason. In some members-only runs Qwen asked for `/login` or `/chart/members`.
+- A first run (`--label base62`) is not in the table: `--without-tool web_search` had no effect, and 10 of its 160 runs searched the live web. It had one misleading answer (Qwen, buried list). No earlier result in this file used that option for `web_search`.
+- The scorer's list of phrases that count as "says so" was widened after the runs, once the answers had been read; the table is the widened scorer over the saved answers. Limits: it is a pattern match, and the complete answers were checked for entries and order by the scorer, with player counts spot-checked.

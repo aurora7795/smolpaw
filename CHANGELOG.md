@@ -5,12 +5,14 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 ## [Unreleased]
 
 ### Fixed
+- `tests/eval.py --without-tool` now takes the tool off the built agent. `web_search` and `ssh_run` were put back by `build_agent`, so the option had no effect on them.
 - Two kernel log searches in the `linux-triage` skill quoted a phrase, so a scheduled run on a `readonly=diag` device would have refused them (#124).
 - The fake Radarr serves an added film by its id, so the harness's check after a write no longer warns on every successful add in evals.
 - `tests/eval.py --noted-url` downloads the API spec once before the runs and stops if it cannot, so a failed download is no longer counted as a model failure ([#160](https://github.com/aurora7795/smolpaw/issues/160)).
 
 ### Added
 
+- `tests/eval.py --toplist CASE`: asks for a top ten from a local page of invented games and scores whether the answer gives what was fetched and says so when it cannot ([#62](https://github.com/aurora7795/smolpaw/issues/62), results in RESULTS.md).
 - The `[Harness says]` report lists the read-only ssh commands that ran, with their exit codes, in the terminal, `-p` and the web page, so a diagnosis that claims a check it never made can be spotted ([#166](https://github.com/aurora7795/smolpaw/issues/166)). What runs without asking is unchanged, and nothing is added to the prompt.
 - `tests/eval.py --linux CASE --health-check`: rehearses a scheduled health check on the fake Linux box (#124).
 - `tests/trust_score.py`: re-reads fake Radarr eval logs and separates clean passes from rescued ones, wrong changes and false claims of success.

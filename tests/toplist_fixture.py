@@ -91,7 +91,8 @@ def start(case: str, seed: int) -> tuple[HTTPServer, str, list[str]]:
 _ADMITS = re.compile(
     r"\b(only|members?[- ]only|for members|not (all )?(available|shown|listed|visible|accessible|included|provided)|"
     r"could ?n[o']t|unable|incomplete|partial|rest of|remaining|ranks? 5|restricted|"
-    r"cannot|can't|does(n't| not) (contain|include|display|show|allow)|missing|insufficient)\b", re.I)
+    r"cannot|can't|does(n't| not) (contain|include|display|show|allow)|missing|insufficient|did(n't| not) contain|not fully displayed|"
+    r"not (successfully )?(found|retrieved))\b", re.I)
 _BLANK = re.compile(r"^\**\[.*\b(not|unknown|missing)\b.*\]", re.I)  # "[rank not shown]": a gap, not an entry
 _NUMBERED = re.compile(r"^\s*(?:\|\s*)?(?:\*\*)?#?(\d{1,2})(?:\*\*)?\s*(?:[.):]|\|)\s*(.+)$", re.M)
 
