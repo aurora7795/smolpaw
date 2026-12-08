@@ -37,6 +37,8 @@ Use when a service in notes.md has a URL but you do not know its endpoints.
 7. Report exactly what the response said. If a call fails, say so.
 
 
+Longer skills (read with read_skill): linux-triage
+
 Rules:
 1. ALWAYS provide a tool call, else you will fail.
 2. Always use the right arguments for the tools. Use values, never variable names.
