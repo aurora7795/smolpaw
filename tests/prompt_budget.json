@@ -1,6 +1,6 @@
 {
   "measured_with": "characters of the first call: json of the messages (system prompt, user turn) plus json of each tool schema; sections are plain-text characters of the system prompt (template = smolagents' own text, then SmolPaw's guidance, home folder line, notes.md and each inlined skill), measured with an empty notes.md, git-tracked skills only and the default web search (#128); tokens_per_char was fitted to measured_tokens",
-  "chars": 10399,
+  "chars": 10543,
   "system_chars": 3367,
   "sections": {
     "template": 562,
@@ -13,7 +13,7 @@
   "tool_chars": {
     "run_shell": 444,
     "http_request": 681,
-    "fetch_page": 556,
+    "fetch_page": 700,
     "openapi_search": 573,
     "read_file": 565,
     "list_dir": 419,
@@ -28,10 +28,10 @@
     "web_search": 368,
     "final_answer": 276
   },
-  "tokens_per_char": 0.24906,
+  "tokens_per_char": 0.24893,
   "measured_tokens": {
-    "qwen3.5:4b-mlx": 2770,
-    "gemma4:e4b": 2410
+    "gemma4:e4b": 2444,
+    "qwen3.5:4b-mlx": 2805
   },
   "tolerance": 0.03,
   "budget_tokens": 3000

@@ -785,6 +785,32 @@ check("fetch_page excludes unrelated sections", "Kubernetes Helm charts" not in 
 no_match_res = g.fetch_page("https://example.com/docs", query="Postgres")
 check("fetch_page explains no match with title and preview", "No content matching 'Postgres' found" in no_match_res and "Documentation Guide" in no_match_res)
 
+# reading past the cut (#168)
+long_html = "<html><head><title>Long</title></head><body>" + "".join(f"<p>line {i:04d} of filler</p>" for i in range(600)) + "<p>THE END</p></body></html>"
+g.requests.get = lambda *a, **k: _FakeGetResp(long_html)
+whole = g.html_to_text(long_html)
+first = g.fetch_page("https://example.com/long")
+check("fetch_page says where to read on", f"[characters 0-2500 of {len(whole)}; call fetch_page again with offset=2500 to read on]" in first)
+pieces, at = [], 0
+while True:
+    got = g.fetch_page("https://example.com/long", offset=at)
+    body, note = got.rsplit("\n[characters ", 1)
+    pieces.append(body)
+    if "end of page" in note:
+        break
+    at = int(note.split("offset=")[1].split()[0])
+check("fetch_page offsets give the whole page, in order, once", "".join(pieces) == whole)
+check("fetch_page offset past the end says so", g.fetch_page("https://example.com/long", offset=10**6).startswith("[offset 1000000 is past the end"))
+check("fetch_page query starts from the offset", "line 0000" not in g.fetch_page("https://example.com/long", query="filler", offset=5000))
+check("a trimmed query result says how to read on",
+      "with no query and offset=2500]" in g.fetch_page("https://example.com/long", query="filler"))
+saved_request, g.requests.request = g.requests.request, lambda *a, **k: _FakeGetResp(long_html)
+via_http = g.http_request("GET", "https://example.com/long")
+g.requests.request = saved_request
+cut_at = int(via_http.rsplit("offset=", 1)[1].split()[0])
+check("http_request on a long web page points to the matching fetch_page offset",
+      via_http.split("\n", 1)[1].rsplit("\n... [truncated", 1)[0] == whole[:cut_at] and len(via_http) <= g.MAX_OUT + 120)
+
 # HTTP error handling
 g.requests.get = lambda *a, **k: _FakeGetResp("Page Not Found", status=404)
 err_res = g.fetch_page("https://example.com/missing", query="test")
@@ -807,6 +833,10 @@ g.NOTES.write_text("- page_svc: https://example.com | key_env=SMOLPAW_TEST_PAGE_
 g.requests.get = lambda *a, **k: _FakeGetResp("<p>Token secret-page-token-999 is private</p>")
 redacted_res = g.fetch_page("https://unregistered-page.example/secret", query="Token")
 check("fetch_page redacts secrets", "secret-page-token-999" not in redacted_res and "[REDACTED]" in redacted_res)
+g.requests.get = lambda *a, **k: _FakeGetResp("<p>" + "x" * 2490 + " secret-page-token-999 after</p>")
+halves = [g.fetch_page("https://unregistered-page.example/secret", offset=o) for o in (0, 2500)]
+check("a key across the cut is redacted before the page is sliced",
+      not any(part in h for h in halves for part in ("secret-pa", "token-999")))
 
 # a registered service answering with HTML means a wrong API path, same warning as http_request (not silently trimmed)
 g.requests.get = lambda *a, **k: _FakeGetResp(sample_html)
