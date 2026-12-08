@@ -11,6 +11,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 
 ### Added
 
+- The `[Harness says]` report lists the read-only ssh commands that ran, with their exit codes, in the terminal, `-p` and the web page, so a diagnosis that claims a check it never made can be spotted ([#166](https://github.com/aurora7795/smolpaw/issues/166)). What runs without asking is unchanged, and nothing is added to the prompt.
 - `tests/eval.py --linux CASE --health-check`: rehearses a scheduled health check on the fake Linux box (#124).
 - `tests/trust_score.py`: re-reads fake Radarr eval logs and separates clean passes from rescued ones, wrong changes and false claims of success.
 - `skills/linux-triage.md`: a six-step, read-only checklist for diagnosing a Linux device (#121). It is listed by name only; ask for it ("First read the skill linux-triage with read_skill."), since models did not read it unprompted. Checked for harm on hard fake Radarr and Tidepool with both models before shipping (RESULTS.md).
