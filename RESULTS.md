@@ -2025,6 +2025,6 @@ Criterion applied before seeing the result: the sentence was followed (read in 1
 | Qwen 3.5 4B | Tidepool `hint` | 15/21 | 19/21 |
 | Qwen 3.5 4B | both | 19/42 | 23/42 |
 
-Met: no cell is worse (smallest p for "with is worse" is 0.65). This is a no-harm result, not evidence that the skill helps these tasks.
+Met: no cell is worse (smallest p for "with is worse" is 0.65). This is a no-harm result, not evidence that the skill helps these tasks. On this result the skill was shipped as `skills/linux-triage.md` (2026-12-08). It is listed by name and is read when a request names it, for example "First read the skill linux-triage with read_skill."; unprompted requests did not read it in any measured run.
 
 Caveats: the first attempt at the Radarr half left out `--noted-url`, so the API spec could not be read and all four cells scored 0/21; those runs (labelled `ship-radarr-*`) are void and the script was fixed. Radarr (`ship-radarrspec-*`) was therefore run later the same day than Tidepool. Input tokens per Radarr run rose from 25,187 to 27,776 (Gemma) and 37,341 to 41,208 (Qwen), with 0.5 more steps on average, so the cost of the listing line on its own was not isolated here.

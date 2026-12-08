@@ -363,7 +363,7 @@ scheduler.py          Thread that runs due schedules in read-only mode
 secret_store.py       Secrets saved from the web page into .env
 file_edit.py          Editing skills and memory.md from the web page
 radarr_tools.py       Hand-written single-service tools (baseline for comparisons)
-skills/               Skills the agent follows or writes (api-discovery.md is hand-written)
+skills/               Skills the agent follows or writes (api-discovery.md and linux-triage.md are hand-written; linux-triage is long, so it is read only when a request names it)
 notes.example.md      Template for notes.md (gitignored)
 tests/                Safety tests, evals and their fixtures, and fake servers (Tidepool API, mail, web, Radarr)
 workspace/            The agent's working folder (contents gitignored)
