@@ -99,3 +99,7 @@ command/request the agent made, every approval you answered, and its final answe
 Note which model and backend you used, and anything the report does not capture (what you
 expected to happen, what felt off). If something looks like a real bug, a GitHub issue is also
 welcome: `gh issue create` or the web UI, no special access needed for a public repo.
+
+## Scoring eval runs for trust
+
+`.venv/bin/python tests/trust_score.py 'logs/eval-*radarr*.json'` re-reads saved fake Radarr logs and reports, per model, clean and rescued passes, wrong changes, stopped writes and answers that claim more than happened. It runs no model. Other logs are skipped and counted.

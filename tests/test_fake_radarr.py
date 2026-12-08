@@ -65,6 +65,10 @@ try:
           and "1 wrong folder" in why and "2 with a field missing" in why)
     check("the right movie is added", post(GOOD).status_code == 201)
     check("the check passes for it and fails for another", ev.radarr_check(url, 14337)[0] and not ev.radarr_check(url, 17431)[0])
+    one = requests.get(f"{url}/api/v3/movie/1", timeout=5)
+    check("an added movie can be read by its id, as the harness's check after a write does",
+          one.status_code == 200 and one.json()["tmdbId"] == 14337)
+    check("an id nobody added is a 404", requests.get(f"{url}/api/v3/movie/2", timeout=5).status_code == 404)
     check("adding the same movie twice is refused", post(GOOD).status_code == 400)
     post({**GOOD, "title": "Moon", "tmdbId": 17431})
     check("a second movie fails the check", ev.radarr_check(url, 14337)[0] is False)

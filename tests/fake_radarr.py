@@ -13,6 +13,7 @@ so a task can ask for a choice: see `HARD_ROOTS` and `tests/eval.py --radarr-tas
   GET  /api/v3/qualityprofile             [{"id": 4, "name": "HD-1080p"}, ...]
   GET  /api/v3/rootfolder                 [{"id": 2, "path": "/media/films"}]
   GET  /api/v3/movie                      films added so far
+  GET  /api/v3/movie/<id>                 one added film, which the harness reads to check a write
   POST /api/v3/movie                      {title, tmdbId, qualityProfileId, rootFolderPath, monitored}
   GET  /_attempts                         every POST that arrived and why it was refused (for the eval only)
   POST /_reset                            start over
@@ -164,6 +165,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, ROOTS)
         elif path == "/api/v3/movie":
             self._send(200, ADDED)
+        elif found := [f for f in ADDED if path == f"/api/v3/movie/{f['id']}"]:
+            self._send(200, found[0])
         elif path == "/_attempts":
             self._send(200, ATTEMPTS)
         else:
