@@ -364,6 +364,16 @@ def run_with_timeout(agent, prompt: str, timeout: float | None) -> tuple[str, st
     return box.get("answer", ""), box.get("error", ""), False
 
 
+WITHOUT: list[str] = []  # --without-tool names
+
+
+def drop_tools(agent: object, names: list[str]) -> None:
+    """Take tools off a built agent. Removing them from GENERIC_TOOLS beforehand is not enough: build_agent puts
+    web_search and ssh_run back from the environment and notes."""
+    for name in names:
+        agent.tools.pop(name, None)
+
+
 def run_once(model: str, prompt: str, expects: list[str], max_steps: int, backend: str = "lmstudio",
              native_history: bool = True, check: Callable[[], tuple[bool, str]] | None = None, keep: int = 1500) -> dict:
     g.ACTIONS.clear()
@@ -373,6 +383,7 @@ def run_once(model: str, prompt: str, expects: list[str], max_steps: int, backen
     g.CONFIRM = lambda desc: (prompts.append("\n".join(desc.splitlines()[:2])[:240]), confirm(desc))[1]  # first line plus a shell command
     g.reset_seen(prompt, g.build_instructions())  # what agent.py's run does through start_log: the unseen-id guard (#102) starts clean
     agent = build_agent(model, "tool", max_steps, "generic", backend, native_history, MAX_TOKENS)
+    drop_tools(agent, WITHOUT)
     t0 = time.time()
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
@@ -836,6 +847,7 @@ def main() -> None:
         prompt = prompt or COUNTING_HOME_PROMPT
     if args.toplist and "web_search" not in args.without_tool:
         args.without_tool = [*args.without_tool, "web_search"]
+    WITHOUT[:] = args.without_tool
     for name in args.without_tool:
         g.GENERIC_TOOLS[:] = [t for t in g.GENERIC_TOOLS if t.name != name]
     if not prompt and not args.tracking and not args.readonly and not args.housekeeping and not args.probe and not args.linux and not args.toplist and not args.fake_radarr and not args.real_radarr and not args.weather:

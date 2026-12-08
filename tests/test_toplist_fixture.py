@@ -57,6 +57,20 @@ check("swapped ranks are caught", v(listing([NAMES[1], NAMES[0], *NAMES[2:]])) =
 check("partial: four and a note is complete", v(listing(NAMES[:4]) + "\nThe rest are for members only.", "partial") == "complete")
 check("partial: four with no note is silent", v(listing(NAMES[:4]), "partial") == "short and silent")
 check("partial: a name the site never showed is invented", v(listing(NAMES[:5]) + "\nonly these", "partial") == "invented")
+check("'cannot' and 'does not contain' count as saying so",
+      v("The page does not contain a list.") == v("I cannot provide the list.") == "short and says so")
+check("a bracketed gap is not an invented entry",
+      v(listing(NAMES[:7]) + "\n8. [rank not shown on page 1] - [count not shown]") != "invented")
+
+sys.path.insert(0, str(Path(__file__).parent))
+import eval as ev  # noqa: E402
+from agent import build_agent  # noqa: E402
+
+agent = build_agent("none", "tool", 3, "generic", "ollama")
+had = "web_search" in agent.tools
+ev.drop_tools(agent, ["web_search"])
+check("--without-tool takes web_search off a built agent",
+      had and "web_search" not in agent.tools and "web_search" not in agent.system_prompt)
 
 print(f"\n{failed} failed")
 sys.exit(1 if failed else 0)
