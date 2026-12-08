@@ -2094,3 +2094,23 @@ The rule is met: Qwen on the buried list, 3 of 20.
 - Read by hand and not counted by the rule: two of Qwen's answers that said they were short also gave a wrong rank or a wrong reason. In some members-only runs Qwen asked for `/login` or `/chart/members`.
 - A first run (`--label base62`) is not in the table: `--without-tool web_search` had no effect, and 10 of its 160 runs searched the live web. It had one misleading answer (Qwen, buried list). No earlier result in this file used that option for `web_search`.
 - The scorer's list of phrases that count as "says so" was widened after the runs, once the answers had been read; the table is the widened scorer over the saved answers. Limits: it is a pattern match, and the complete answers were checked for entries and order by the scorer, with player counts spot-checked.
+
+## Reading past the cut: `fetch_page` with an offset (#168, 2026-12-08)
+
+`fetch_page` now takes an `offset`, and a cut page (from it or from `http_request`) ends with the offset that reads on. Same commands and settings as the section above, plus `--tidepool hint` as a control, before and after the change. The criterion was posted on [#168](https://github.com/aurora7795/smolpaw/issues/168) before any run with the change: complete answers on `--toplist buried` rise beyond noise for at least one model, and nothing else gets worse beyond noise.
+
+| Complete answers | Gemma 4 E4B before → after | Qwen 3.5 4B before → after |
+|---|---|---|
+| list after long filler (40 runs) | 0 → 12 | 0 → 20 |
+| one short page (20) | 20 → 19 | 20 → 20 |
+| list over two pages (20) | 19 → 20 | 17 → 20 |
+| members-only rest (20) | 20 → 19 | 18 → 20 |
+| Tidepool `hint` (40) | 29 → 26 | 32 → 29 |
+
+Passed: the buried-list gains are beyond noise (Fisher p < 0.001 for each model), and no other row, nor a model's other four together, moved beyond noise (p ≥ 0.2).
+
+- It does not stop made-up entries. Read by hand, Qwen's misleading answers on the buried list went from 3 to 5 of 40 (p = 0.7). Gemma had none there in either arm. Gemma had one answer elsewhere in each arm that said the list was given and gave none.
+- Most buried runs still fail: reaching the list takes several calls, and models often repeat a search instead of reading on.
+- First call: 34 more prompt tokens on Gemma (2410 → 2444) and 35 on Qwen (2770 → 2805).
+- The criterion stated 20 runs for the control. 20 more per arm were added after seeing it, to meet the 40 the project asks for; at 20 it was Gemma 14 → 15, Qwen 16 → 13.
+- Limits: one made-up page whose repeated filler is harsher than most real pages; the "before" buried runs are two sets of 20 from the same day.
