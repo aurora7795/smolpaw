@@ -10,7 +10,7 @@ Status: experimental. See [RESULTS.md](RESULTS.md) for what has been measured, [
 
 ## How it works
 
-- `agent.py` runs a `ToolCallingAgent` against a model served by Ollama (`http://127.0.0.1:11434/v1`, the default) or LM Studio (`http://127.0.0.1:1234/v1`, with `--backend lmstudio`).
+- `agent.py` runs a `ToolCallingAgent` against a model served by Ollama (`http://127.0.0.1:11434/v1`) or LM Studio (`http://127.0.0.1:1234/v1`).
 - The model gets a small set of general-purpose tools ([generic_tools.py](generic_tools.py)): shell, HTTP, web search, page fetching, files, skills, long-term memory and a way to ask you a question. It works out any service you list in `notes.md` from its API description, so nothing is built in for a particular service.
 - Every safety rule is enforced in Python, not in the prompt, so a model cannot talk its way past it.
 - `notes.md` lists the services the agent may use. Short skills in `skills/` are put straight into the prompt; longer ones are listed and read on demand.
@@ -132,8 +132,10 @@ The tool's description tells the model to start with `uname -a`, then `help`, wh
 
 ```bash
 source .venv/bin/activate
-python3 agent.py --model google/gemma-4-e4b
+python3 agent.py
 ```
+
+SmolPaw has no built-in model. It takes the server and model from `--backend` and `--model`, else from `SMOLPAW_BACKEND` (`ollama` or `lmstudio`) and `SMOLPAW_MODEL` in `.env`, else it asks the local servers what they have: a single model is used and named; with several, the terminal asks you to pick one, while `-p`, a piped run and `web.py` stop and list them. A saved `SMOLPAW_MODEL` is ignored when `--backend` names a different server from `SMOLPAW_BACKEND`.
 
 | Flag | Default | Notes |
 |---|---|---|
@@ -141,8 +143,8 @@ python3 agent.py --model google/gemma-4-e4b
 | `--text` | off | With `-p`: plain text work (summarise, rewrite, classify) in one model call with no tools. The request is the only message: no system prompt, no `notes.md`, no memory, no skills. The reply is the only thing on stdout; the model wait and errors go to stderr. **Nothing is written to `logs/`**, because the text may be other people's. A reply cut off by the token cap or the context limit is printed, warned about on stderr and exits 3. Exit codes: 0 finished, 1 error, 3 cut off. Cannot be combined with `--json`, `--allow-web`, `--web` or `--tools radarr`. Example: `pbpaste \| .venv/bin/python agent.py -p - --text` |
 | `--allow-web` | off | With `-p`: let the run reach any web address and search, not only services listed in `notes.md` (see Safety model) |
 | `--json` | off | With `-p`: stream the run's redacted log entries as JSON lines to stdout as they are written, ending with `final`. Other output (`[log]` line, errors) goes to stderr |
-| `--backend` | `ollama` | `ollama` (port 11434) or `lmstudio` (port 1234) |
-| `--model` | `gemma4:e4b` on Ollama, `ternary-bonsai-8b-mlx` on LM Studio | Model identifier on the chosen backend (see `lms ls` or `ollama list`) |
+| `--backend` | `SMOLPAW_BACKEND`, else detected | `ollama` (port 11434) or `lmstudio` (port 1234) |
+| `--model` | `SMOLPAW_MODEL`, else detected or asked | Model identifier on the chosen backend (see `lms ls` or `ollama list`) |
 | `--tools` | `generic` | `generic`, or `radarr` (a hand-written single-service baseline for comparisons) |
 | `--agent` | `code` | `radarr` baseline only: `code` writes Python, `tool` makes JSON tool calls |
 | `--max-steps` | 12 | Also settable as `MAX_STEPS` in `.env` |

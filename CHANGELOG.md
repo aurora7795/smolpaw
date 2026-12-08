@@ -20,6 +20,8 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - `tests/screen_model.py` prints and saves a speed estimate once a model has loaded (load time, first token of SmolPaw's first call, decode tok/s; one sample each), so models that fail the screen get speed figures too. It never affects pass or fail.
 
 ### Changed
+
+- SmolPaw no longer has a built-in model or backend, so a fresh download does not assume Gemma on Ollama. Without `--backend` and `--model` it reads `SMOLPAW_BACKEND` and `SMOLPAW_MODEL` from `.env`, else uses the only model the local servers list, else asks (terminal) or stops with the list (`-p`, `web.py`). If you relied on the old default, set the two lines in `.env`.
 - Tested "(the path, not the id)" on path fields in the hint (#159) at 40 runs per model per arm on the hard fake Radarr: Gemma 36→38/40, Qwen 12→13/40, not beyond noise; merged anyway at the owner's decision, without meeting the gate (RESULTS.md).
 - The write hint in `openapi_search` says a `...Path` field takes the path, not the id ([#159](https://github.com/aurora7795/smolpaw/issues/159)).
 - Durations of a minute or more are shown as hours, minutes and seconds (`2m 05s`, `1h 02m 03s`) in the web page's working line, Recent runs and timeout lines, the terminal's waiting counter and step footer, and exported findings.
