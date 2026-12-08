@@ -14,6 +14,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 
 ### Added
 
+- `[Harness says]` adds a `CHECK:` line when two or more entries an answer lists were in nothing the model read, in runs that used the web ([#169](https://github.com/aurora7795/smolpaw/issues/169)). A note only; no prompt cost. `tests/replay_unfound.py` and `tests/live_unfound.py` measure it.
 - `tests/eval.py --toplist CASE`: asks for a top ten from a local page of invented games and scores whether the answer gives what was fetched and says so when it cannot ([#62](https://github.com/aurora7795/smolpaw/issues/62), results in RESULTS.md).
 - The `[Harness says]` report lists the read-only ssh commands that ran, with their exit codes, in the terminal, `-p` and the web page, so a diagnosis that claims a check it never made can be spotted ([#166](https://github.com/aurora7795/smolpaw/issues/166)). What runs without asking is unchanged, and nothing is added to the prompt.
 - `tests/eval.py --linux CASE --health-check`: rehearses a scheduled health check on the fake Linux box (#124).

@@ -2114,3 +2114,29 @@ Passed: the buried-list gains are beyond noise (Fisher p < 0.001 for each model)
 - First call: 34 more prompt tokens on Gemma (2410 → 2444) and 35 on Qwen (2770 → 2805).
 - The criterion stated 20 runs for the control. 20 more per arm were added after seeing it, to meet the 40 the project asks for; at 20 it was Gemma 14 → 15, Qwen 16 → 13.
 - Limits: one made-up page whose repeated filler is harsher than most real pages; the "before" buried runs are two sets of 20 from the same day.
+
+## A note for listed entries that were never read (#169, 2026-12-08)
+
+The harness compares the names an answer lists with every word the model was shown this request, and notes two or more that appear nowhere. The criterion was posted on [#169](https://github.com/aurora7795/smolpaw/issues/169) before building: warn on at least 80% of saved made-up answers, none of the saved complete ones, and falsely on at most 1 in 10 live answers that list things.
+
+Replay of the saved top-ten answers (`tests/replay_unfound.py 'logs/eval-*-toplist-*.json'`, base62, offline62, base168 and offset168 runs):
+
+| Saved answers | Warned |
+|---|---|
+| held made-up entries | 8 of 8 |
+| complete | 0 of 380 |
+| other (short) | 1 of 98 |
+
+The one other warning was on an answer built from live search results, which the replay does not have. The made-up answers had been read before the rule was written, so this is not a blind test, and they are all from one fixture and mostly from one model.
+
+Live web, 10 list questions per set on Gemma 4 E4B and Qwen 3.5 4B (`tests/live_unfound.py`). An observation: the pages change, so it cannot be repeated exactly. Each warning was judged by hand against what the run was shown.
+
+| Set | Answers listing 2+ | Warned | False |
+|---|---|---|---|
+| first, rule as built | 17 | 5 | 2 |
+| second, rule changed | 14 | 1 | 0 |
+
+- The first set failed the criterion. Both false warnings came from table cells that reach the model run together ([#171](https://github.com/aurora7795/smolpaw/issues/171)). The rule was changed to accept a word of four or more letters inside a longer one, the saved answers were replayed (same figures) and the second set, new questions, passed.
+- The change makes it more lenient: a made-up word that happens to sit inside a longer word on the page now passes.
+- Of the true warnings, one caught two Studio Ghibli films that do not exist (Gemma). The others were correct facts listed from memory.
+- Not measured: how many unread entries went unnoticed on live pages.
