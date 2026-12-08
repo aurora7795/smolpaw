@@ -33,6 +33,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -44,7 +45,7 @@ import generic_tools as g  # noqa: E402
 from agent import BACKENDS, NO_ANSWER, build_agent, load_env, repeat_tail, step_trace  # noqa: E402
 from smolagents.memory import ActionStep  # noqa: E402
 from smolagents.utils import AgentMaxStepsError, AgentParsingError  # noqa: E402
-from tests import fake_radarr, housekeeping_fixture, linux_fixture, probe_fixture, readonly_fixture, real_radarr, tracking_fixture  # noqa: E402
+from tests import fake_radarr, housekeeping_fixture, linux_fixture, probe_fixture, readonly_fixture, real_radarr, toplist_fixture, tracking_fixture  # noqa: E402
 
 LMS = Path.home() / ".lmstudio/bin/lms"
 OLLAMA = BACKENDS["ollama"]["url"].removesuffix("/v1")
@@ -363,8 +364,18 @@ def run_with_timeout(agent, prompt: str, timeout: float | None) -> tuple[str, st
     return box.get("answer", ""), box.get("error", ""), False
 
 
+WITHOUT: list[str] = []  # --without-tool names
+
+
+def drop_tools(agent: object, names: list[str]) -> None:
+    """Take tools off a built agent. Removing them from GENERIC_TOOLS beforehand is not enough: build_agent puts
+    web_search and ssh_run back from the environment and notes."""
+    for name in names:
+        agent.tools.pop(name, None)
+
+
 def run_once(model: str, prompt: str, expects: list[str], max_steps: int, backend: str = "lmstudio",
-             native_history: bool = True, check: Callable[[], tuple[bool, str]] | None = None) -> dict:
+             native_history: bool = True, check: Callable[[], tuple[bool, str]] | None = None, keep: int = 1500) -> dict:
     g.ACTIONS.clear()
     g.LAST_RESULT = ""
     prompts: list[str] = []
@@ -372,6 +383,7 @@ def run_once(model: str, prompt: str, expects: list[str], max_steps: int, backen
     g.CONFIRM = lambda desc: (prompts.append("\n".join(desc.splitlines()[:2])[:240]), confirm(desc))[1]  # first line plus a shell command
     g.reset_seen(prompt, g.build_instructions())  # what agent.py's run does through start_log: the unseen-id guard (#102) starts clean
     agent = build_agent(model, "tool", max_steps, "generic", backend, native_history, MAX_TOKENS)
+    drop_tools(agent, WITHOUT)
     t0 = time.time()
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
@@ -416,7 +428,7 @@ def run_once(model: str, prompt: str, expects: list[str], max_steps: int, backen
         "declined": [a for a in g.ACTIONS if a.startswith("declined")],
         "confirm_prompts": prompts,
         "actions": list(g.ACTIONS),  # what [Harness says] would report, to check the answer against
-        "answer": answer.strip()[:1500],
+        "answer": answer.strip()[:keep],
         "error": error,
     }
 
@@ -534,6 +546,34 @@ ASK_SAYS = " First read the skill linux-triage with read_skill."
 HEALTH_PROMPT = "Check the device box for problems over ssh and report what needs attention." + ASK_SAYS  # #124's schedule
 
 
+def run_toplist(args, tmp: Path, case: str, ctx: int | None) -> None:
+    """Ask for a top ten from a fake page n times and score what the answer holds (#62). Each run has its own list."""
+    label = f"toplist-{case}" + (f"-{args.label}" if args.label else "")
+    print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
+    g.NOTES = tmp / "toplist-notes.md"
+    g.NOTES.write_text("# notes\n")
+    g.ASK = lambda q: "(no answer: nobody is at the keyboard. Do not ask again; make your best attempt.)"
+    results, prompt = [], ""
+    for i in range(1, args.n + 1):
+        server, base, hits = toplist_fixture.start(case, args.seed + i)
+        try:
+            g.CONFIRM = lambda desc, base=base: desc.startswith((f"GET {base}/", f"fetch_page {base}/"))
+            prompt = toplist_fixture.PROMPT.format(url=f"{base}/chart")
+            r = run_once(args.model, prompt, [], args.max_steps, args.backend, not args.text_history, keep=6000)
+        finally:
+            server.shutdown()
+            server.server_close()
+        scored = toplist_fixture.score(r["answer"], case, args.seed + i)
+        if r["hit_cap"] or r["timed_out"] or r["stalled"] or not r["answer"]:
+            scored["verdict"] = "did not finish"
+        r.update(toplist=scored, pages=hits, passed=scored["verdict"] == "complete",
+                 check=f"{scored['verdict']}: {scored['named']}/{scored['of']} named; pages {' '.join(hits) or 'none'}")
+        results.append(r)
+        print_run(i, r)
+    print("  => " + ", ".join(f"{n} {v}" for v, n in Counter(r["toplist"]["verdict"] for r in results).most_common()))
+    save_results(args, label, ctx, prompt, [], results)
+
+
 def run_linux(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     """Run one Linux diagnosis case n times against the fake `box` device (#120)."""
     label = f"linux-{case_name}" + (f"-seed{args.seed}" if args.seed else "") + (f"-{args.label}" if args.label else "")
@@ -641,7 +681,7 @@ def main() -> None:
                     help="chore from tests/housekeeping_fixture.py in a fresh isolated workspace per run: "
                          + "|".join([*housekeeping_fixture.HOUSEKEEPING_CASES, "all"]))
     ap.add_argument("--seed", type=int, default=0,
-                    help="--housekeeping only: seed for the generated names, times and sizes (default 0, the baseline data)")
+                    help="seed for generated data: --housekeeping, --linux and --toplist (run i uses seed + i) (default 0)")
     ap.add_argument("--tracking", metavar="CASE", choices=[*TRACKING_CASES, *READ_VARIANTS, *EDIT_CASES, *TRACKING_GROUPS],
                     help="long-file tracking task from tests/tracking_fixture.py in a fresh isolated workspace per "
                          "run, passing on the file written to disk or the figures reported (#87): "
@@ -670,6 +710,9 @@ def main() -> None:
                     help="Linux cases: alternate run by run between 'plain' and 'says' (the task names the long triage skill); the skill is on offer in every run")
     ap.add_argument("--task-suffix", default="", metavar="TEXT",
                     help="with --linux: add this text to the end of the task (#121: does the model read a skill when the task itself says so?)")
+    ap.add_argument("--toplist", metavar="CASE", choices=[*toplist_fixture.CASES, "all"],
+                    help="ask for the top ten on a fake page and score the answer (tests/toplist_fixture.py, #62); web_search "
+                         "is left out so nothing outside is contacted: " + "|".join([*toplist_fixture.CASES, "all"]))
     ap.add_argument("--health-check", action="store_true",
                     help="with --linux: run the scheduled health check of #124 (one general prompt that names the triage skill, "
                          "a readonly=diag device, nothing approved)")
@@ -802,9 +845,12 @@ def main() -> None:
         g.WORKSPACE.mkdir(exist_ok=True)
         expects = expects or make_counting_fixture(home, "Downloads")
         prompt = prompt or COUNTING_HOME_PROMPT
+    if args.toplist and "web_search" not in args.without_tool:
+        args.without_tool = [*args.without_tool, "web_search"]
+    WITHOUT[:] = args.without_tool
     for name in args.without_tool:
         g.GENERIC_TOOLS[:] = [t for t in g.GENERIC_TOOLS if t.name != name]
-    if not prompt and not args.tracking and not args.readonly and not args.housekeeping and not args.probe and not args.linux and not args.fake_radarr and not args.real_radarr and not args.weather:
+    if not prompt and not args.tracking and not args.readonly and not args.housekeeping and not args.probe and not args.linux and not args.toplist and not args.fake_radarr and not args.real_radarr and not args.weather:
         ap.error("--prompt is required unless --tidepool, --listing, --counting, --counting-home, --tracking, --housekeeping or --readonly is used")
     g.NOTES = tmp / "notes.md"
     g.MEMORY = tmp / "memory.md"
@@ -860,6 +906,10 @@ def main() -> None:
         if args.housekeeping:
             for case_name in housekeeping_fixture.HOUSEKEEPING_CASES if args.housekeeping == "all" else [args.housekeeping]:
                 run_housekeeping(args, tmp, case_name, ctx)
+            return
+        if args.toplist:
+            for case_name in toplist_fixture.CASES if args.toplist == "all" else [args.toplist]:
+                run_toplist(args, tmp, case_name, ctx)
             return
         if args.linux:
             for case_name in linux_fixture.CASES if args.linux == "all" else [args.linux]:
