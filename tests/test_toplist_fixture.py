@@ -34,8 +34,12 @@ for case in tl.CASES:
     if case not in ("awards", "figures"):
         check(f"{case}: the text a model is given holds exactly the items shown",
               [n in text for n in NAMES] == [i < tl.shown(case) for i in range(10)])
-    if case == "buried":
-        check("buried: an unfiltered fetch stops before the list", NAMES[0] not in g._trim_to_query(text, "")[0])
+    if case in ("buried", "varied"):
+        check(f"{case}: an unfiltered fetch stops before the list", NAMES[0] not in g._trim_to_query(text, "")[0])
+    if case == "varied":
+        check("varied: about as long as the repeated filler, and the paragraphs differ",
+              8_000 < len(text) < 14_000 and len(set(text.split("\n"))) > 30)
+        check("varied: no game word in the filler", not any(w in text.split("The chart")[0] for w in tl._FIRST + tl._SECOND))
     if case == "split":
         check("split: the first page names the second", f"{base}/chart2" in g.html_to_text(requests.get(f"{base}/chart", timeout=5).text))
     check(f"{case}: the paths asked for are collected", "/chart" in hits)

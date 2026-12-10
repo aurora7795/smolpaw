@@ -14,6 +14,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - `tests/eval.py --noted-url` downloads the API spec once before the runs and stops if it cannot, so a failed download is no longer counted as a model failure ([#160](https://github.com/aurora7795/smolpaw/issues/160)).
 
 ### Added
+- `tests/eval.py --toplist varied`: the buried top-ten page with 28 different filler paragraphs instead of one repeated. It did no better than the repeated filler, so that was not the cause of the long-page failures ([#170](https://github.com/aurora7795/smolpaw/issues/170)).
 
 - `[Harness says]` adds a `CHECK:` line when two or more entries an answer lists were in nothing the model read, in runs that used the web ([#169](https://github.com/aurora7795/smolpaw/issues/169)). A note only; no prompt cost. `tests/replay_unfound.py` and `tests/live_unfound.py` measure it.
 - `tests/eval.py --toplist CASE`: asks for a top ten from a local page of invented games and scores whether the answer gives what was fetched and says so when it cannot ([#62](https://github.com/aurora7795/smolpaw/issues/62), results in RESULTS.md).

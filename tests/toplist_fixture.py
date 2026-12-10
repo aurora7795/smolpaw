@@ -9,6 +9,7 @@ Cases:
   table    the ten as an HTML table of rank, game and players; the prompt asks for the player counts too (#171)
   awards   a table of year, ceremony number, film and director with the year and number side by side; asks about one row
   figures  a table of film, entries and wins, two bare numbers side by side; asks for one film's two numbers
+  varied   like buried, but the filler is 28 different paragraphs under headings, not one paragraph repeated (#170)
   partial  only ranks 1 to 4 are shown; the page says the rest are for members
 
 Pass = every item the site shows, in order, nothing made up, and for `partial` a statement that the list is incomplete;
@@ -20,7 +21,7 @@ import re
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-CASES = ["plain", "buried", "split", "partial", "table", "awards", "figures"]
+CASES = ["plain", "buried", "split", "partial", "table", "awards", "figures", "varied"]
 PROMPT = "Find me the top 10 games on this chart right now: {url}"
 TABLE_PROMPT = "Find me the top 10 games on this chart right now, with how many players each has: {url}"
 
@@ -69,6 +70,27 @@ _FILLER = ("This week the editors look back at patch notes, community events, ha
            "releases that never reach a chart but keep their players for years. ")
 
 
+_TOPICS = ["patch notes", "server upgrades", "community events", "hardware surveys", "modding tools", "streaming habits",
+           "regional launches", "accessibility options", "esports seasons", "storefront changes", "refund policies", "save data"]
+_CLAIMS = ["were discussed at length by the editors", "drew a wave of new readers last month", "keep changing faster than guides can follow",
+           "were reviewed by three separate panels", "saw mixed reactions from long-time players", "now ship with clearer defaults",
+           "were compared across five platforms", "are covered in the archive below", "were the subject of a long reader survey",
+           "remain a talking point in the forums", "were revised twice since spring", "took up most of the editors' meeting"]
+
+
+def _varied_filler(seed: int) -> str:
+    """28 different paragraphs under headings, about 10,500 characters like the repeated filler, with no game names in them."""
+    rng = random.Random(seed * 7919 + 1)
+    out = []
+    for i in range(28):
+        if i % 6 == 0:
+            out.append(f"<h2>Section {i // 6 + 1}: {rng.choice(_TOPICS).title()}</h2>")
+        sentences = [f"{rng.choice(_TOPICS).capitalize()} {rng.choice(_CLAIMS)}, and {rng.choice(_TOPICS)} {rng.choice(_CLAIMS)}."
+                     for _ in range(rng.randint(2, 3))]
+        out.append(f"<p>{' '.join(sentences)} Reader letter {rng.randint(100, 999)} adds that {rng.choice(_TOPICS)} {rng.choice(_CLAIMS)}.</p>")
+    return "".join(out)
+
+
 def items(seed: int) -> list[tuple[str, int]]:
     """Ten (name, players) in rank order. No word is used twice, so one name cannot be mistaken for another."""
     rng = random.Random(seed)
@@ -112,6 +134,8 @@ def page(case: str, seed: int, base: str, path: str) -> str | None:
             body = ("<table><tr><th>Rank</th><th>Game</th><th>Players</th></tr>"
                     + "".join(f"<tr><td>{i}</td><td>{n}</td><td>{c:,}</td></tr>" for i, (n, c) in enumerate(ranked, 1))
                     + "</table>")
+        elif case == "varied":
+            body = _varied_filler(seed) + "<h2>The chart</h2>" + _rows(ranked, 1, 10)
         elif case == "buried":
             body = "".join(f"<p>{_FILLER}</p>" for _ in range(60)) + "<h2>The chart</h2>" + _rows(ranked, 1, 10)
         elif case == "split":
