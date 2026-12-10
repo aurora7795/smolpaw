@@ -5,7 +5,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 ## [Unreleased]
 
 ### Fixed
-- Web page tables reached the model with their cells run together (`202396thOppenheimer`). Cells are now separated by ` | `, one row per line ([#171](https://github.com/aurora7795/smolpaw/issues/171)). No eval fixture page contains a table, so the existing eval pages are unchanged. A new `table` case in the top-ten eval (`--toplist table`) showed no measurable difference, 20/20 before and 19/20 after for each model, because the models already read that table correctly (RESULTS.md).
+- Web page tables reached the model with their cells run together (`202396thOppenheimer`). Cells are now separated by ` | `, one row per line ([#171](https://github.com/aurora7795/smolpaw/issues/171)). No eval fixture page contains a table, so the existing eval pages are unchanged. A new `table` case in the top-ten eval (`--toplist table`) showed no difference (the models already read it). A harder `figures` case, two bare numbers in adjacent cells, went from 7/20 to 20/20 for Gemma and 0/20 to 20/20 for Qwen (RESULTS.md).
 - `fetch_page` could not read past its first 2,500 characters. It now takes an `offset`, and a cut page (also a web page cut by `http_request`) says which one reads on ([#168](https://github.com/aurora7795/smolpaw/issues/168)).
 - A key split by a page cut could escape redaction in `fetch_page`; the whole page is now redacted before it is cut.
 - `tests/eval.py --without-tool` now takes the tool off the built agent. `web_search` and `ssh_run` were put back by `build_agent`, so the option had no effect on them.
