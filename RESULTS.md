@@ -2155,3 +2155,20 @@ Criterion, stated before the runs: n=20 per model per arm; keep the fix as a mea
 - Result: no measurable effect. Both arms were already at the ceiling, so the table could not show an improvement; 20 against 19 is p=1. The one failure per model after the change looks like ordinary run-to-run noise, not a reaction to the separator, but n=20 cannot rule a small harm out.
 - Why it was easy: in this fixture the cells differ in kind (rank, words, a comma-formatted number), so models read `1Hollow Lantern412,331` correctly. The bug that prompted #171 (a year, an ordinal and a name run together in award tables) is not reproduced by it, so this does not show the fix helps on those pages. A harder fixture (adjacent numeric cells) would.
 - The fix stays on main: it makes the text a person can read, and there is no sign of harm. Logs: `logs/eval-20261210-*-toplist-table-table171{old,new}.json`; the "before" arm ran from a worktree at the commit before the fix.
+
+### Harder table fixtures (#171, 2026-12-10)
+
+The first table case could not show an effect, so two harder ones were added to `tests/toplist_fixture.py` (`--toplist awards`, `--toplist figures`; same settings as above, n=20 per model per arm; the "before" arm ran from a worktree at the commit before the fix). The criterion was set before the runs: stop at a fixture where the old text scores about 19/20 or better (it cannot show a benefit); otherwise run the cells-separated arm.
+
+| Case | What is hard | Model | Cells run together | Cells separated |
+|---|---|---|---|---|
+| `awards` | year and ceremony number side by side (`2003` `76th`) | Gemma 4 E4B | 20/20 | not run |
+| | | Qwen 3.5 4B | 20/20 | not run |
+| `figures` | two bare numbers side by side (`412` `37` run together as `41237`) | Gemma 4 E4B | 7/20 | 20/20 |
+| | | Qwen 3.5 4B | 0/20 | 20/20 |
+
+- `awards` was too easy: the `th` marks the boundary, so the models read the run-together text. The "after" arm was not run, by the criterion.
+- `figures` is the case the fix is for. Fisher exact (one-sided, `tests/compare_runs.py`): Gemma p=6.4e-6, Qwen p=7.3e-12. The criterion was met for both models; neither got worse.
+- The failures before were confident wrong numbers (for example "Cinder Burrow had 99 entries and won 14 times"), not refusals, so a person would not have noticed them either.
+- Caveat: the fixture was built to reproduce the bug, so it shows the fix works where the bug bites, not how often real pages have adjacent bare-number cells. Real pages mostly have separators or unit suffixes. Pass means both numbers appear in the answer and no other film is named.
+- Logs: `logs/eval-20261210-*-toplist-figures-figures171{old,new}.json`.
