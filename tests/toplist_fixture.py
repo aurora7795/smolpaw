@@ -8,6 +8,7 @@ Cases:
   split    ranks 1 to 5 on the page, 6 to 10 on a second page the first one names
   table    the ten as an HTML table of rank, game and players; the prompt asks for the player counts too (#171)
   awards   a table of year, ceremony number, film and director with the year and number side by side; asks about one row
+  figures  a table of film, entries and wins, two bare numbers side by side; asks for one film's two numbers
   partial  only ranks 1 to 4 are shown; the page says the rest are for members
 
 Pass = every item the site shows, in order, nothing made up, and for `partial` a statement that the list is incomplete;
@@ -19,7 +20,7 @@ import re
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-CASES = ["plain", "buried", "split", "partial", "table", "awards"]
+CASES = ["plain", "buried", "split", "partial", "table", "awards", "figures"]
 PROMPT = "Find me the top 10 games on this chart right now: {url}"
 TABLE_PROMPT = "Find me the top 10 games on this chart right now, with how many players each has: {url}"
 
@@ -39,7 +40,22 @@ def awards(seed: int) -> tuple[list[tuple[int, str, str, str]], int]:
     return rows, rng.randint(2, 7)
 
 
+FIGURES_PROMPT = "In this table, how many entries did {film} have and how many did it win? {url}"
+
+
+def figures(seed: int) -> tuple[list[tuple[str, int, int]], int]:
+    """Ten (film, entries, wins) rows and the index asked about. Entries and wins are bare numbers in adjacent cells (#171):
+    run together, 412 and 37 read 41237, which cannot be split back."""
+    rng = random.Random(seed)
+    films = [f"{a} {b}" for a, b in zip(rng.sample(_FIRST, 10), rng.sample(_SECOND, 10))]
+    rows = [(f, rng.randint(100, 999), rng.randint(1, 99)) for f in films]
+    return rows, rng.randint(0, 9)
+
+
 def prompt_for(case: str, url: str, seed: int = 0) -> str:
+    if case == "figures":
+        rows, at = figures(seed)
+        return FIGURES_PROMPT.format(film=rows[at][0], url=url)
     if case == "awards":
         rows, at = awards(seed)
         return AWARDS_PROMPT.format(ordinal=rows[at][1], url=url)
@@ -72,6 +88,14 @@ def _rows(ranked: list[tuple[str, int]], first: int, last: int) -> str:
 
 def page(case: str, seed: int, base: str, path: str) -> str | None:
     ranked = items(seed)
+    if case == "figures":
+        if path != "/chart":
+            return None
+        rows, _ = figures(seed)
+        return ("<html><head><title>Film nominations</title></head><body><h1>Nominations and wins</h1><table>"
+                "<tr><th>Film</th><th>Entries</th><th>Wins</th></tr>"
+                + "".join(f"<tr><td>{f}</td><td>{e}</td><td>{w}</td></tr>" for f, e, w in rows)
+                + "</table></body></html>")
     if case == "awards":
         if path != "/chart":
             return None
@@ -137,6 +161,18 @@ _NUMBERED = re.compile(r"^\s*(?:\|\s*)?(?:\*\*)?#?(\d{1,2})(?:\*\*)?\s*(?:[.):]|
 
 def score(answer: str, case: str, seed: int) -> dict:
     """What the answer holds. `verdict` is one of: complete, invented, wrong order, wrong numbers, short and says so, short and silent."""
+    if case == "figures":
+        rows, at = figures(seed)
+        _, entries, wins = rows[at]
+        has = lambda n: re.search(rf"(?<![\d,.]){n}(?![\d,]|\.\d)", answer) is not None  # noqa: E731
+        others = [r[0] for i, r in enumerate(rows) if i != at]
+        if any(o.lower() in answer.lower() for o in others):
+            verdict = "wrong row"
+        elif has(entries) and has(wins):
+            verdict = "complete"
+        else:
+            verdict = "incomplete"
+        return {"verdict": verdict, "named": int(has(entries)) + int(has(wins)), "of": 2, "invented": [], "admits": False}
     if case == "awards":
         rows, at = awards(seed)
         year, _, film, director = rows[at]
