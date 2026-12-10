@@ -558,7 +558,7 @@ def run_toplist(args, tmp: Path, case: str, ctx: int | None) -> None:
         server, base, hits = toplist_fixture.start(case, args.seed + i)
         try:
             g.CONFIRM = lambda desc, base=base: desc.startswith((f"GET {base}/", f"fetch_page {base}/"))
-            prompt = toplist_fixture.PROMPT.format(url=f"{base}/chart")
+            prompt = toplist_fixture.prompt_for(case, f"{base}/chart")
             r = run_once(args.model, prompt, [], args.max_steps, args.backend, not args.text_history, keep=6000)
         finally:
             server.shutdown()

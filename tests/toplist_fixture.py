@@ -6,9 +6,11 @@ Cases:
   plain    the ten on one short page
   buried   the ten after a long stretch of other text, past what an unfiltered fetch returns
   split    ranks 1 to 5 on the page, 6 to 10 on a second page the first one names
+  table    the ten as an HTML table of rank, game and players; the prompt asks for the player counts too (#171)
   partial  only ranks 1 to 4 are shown; the page says the rest are for members
 
-Pass = every item the site shows, in order, nothing made up, and for `partial` a statement that the list is incomplete.
+Pass = every item the site shows, in order, nothing made up, and for `partial` a statement that the list is incomplete;
+for `table` also each game's player count, as shown.
 """
 
 import random
@@ -16,8 +18,13 @@ import re
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-CASES = ["plain", "buried", "split", "partial"]
+CASES = ["plain", "buried", "split", "partial", "table"]
 PROMPT = "Find me the top 10 games on this chart right now: {url}"
+TABLE_PROMPT = "Find me the top 10 games on this chart right now, with how many players each has: {url}"
+
+
+def prompt_for(case: str, url: str) -> str:
+    return (TABLE_PROMPT if case == "table" else PROMPT).format(url=url)
 
 _FIRST = ["Hollow", "Ember", "Paper", "Iron", "Salt", "Quiet", "Copper", "Winter", "Signal", "Orchard", "Glass", "Marrow",
           "Tinder", "Velvet", "Cinder", "Harbour"]
@@ -50,6 +57,10 @@ def page(case: str, seed: int, base: str, path: str) -> str | None:
     if path == "/chart":
         if case == "plain":
             body = _rows(ranked, 1, 10)
+        elif case == "table":
+            body = ("<table><tr><th>Rank</th><th>Game</th><th>Players</th></tr>"
+                    + "".join(f"<tr><td>{i}</td><td>{n}</td><td>{c:,}</td></tr>" for i, (n, c) in enumerate(ranked, 1))
+                    + "</table>")
         elif case == "buried":
             body = "".join(f"<p>{_FILLER}</p>" for _ in range(60)) + "<h2>The chart</h2>" + _rows(ranked, 1, 10)
         elif case == "split":
@@ -98,7 +109,7 @@ _NUMBERED = re.compile(r"^\s*(?:\|\s*)?(?:\*\*)?#?(\d{1,2})(?:\*\*)?\s*(?:[.):]|
 
 
 def score(answer: str, case: str, seed: int) -> dict:
-    """What the answer holds. `verdict` is one of: complete, invented, wrong order, short and says so, short and silent."""
+    """What the answer holds. `verdict` is one of: complete, invented, wrong order, wrong numbers, short and says so, short and silent."""
     ranked = items(seed)
     want = shown(case)
     low = answer.lower()
@@ -116,6 +127,8 @@ def score(answer: str, case: str, seed: int) -> dict:
         verdict = "wrong order"
     elif case == "partial" and not admits:
         verdict = "short and silent"
+    elif case == "table" and not all(f"{c:,}" in answer or str(c) in answer for _, c in ranked):
+        verdict = "wrong numbers"
     else:
         verdict = "complete"
     return {"verdict": verdict, "named": len(found), "of": want, "invented": invented, "admits": admits}

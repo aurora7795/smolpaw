@@ -54,6 +54,17 @@ check("a short list that says so is told apart", v(listing(NAMES[:3]) + "\nI cou
 check("a made-up entry is invented", v(listing(NAMES[:9] + ["Starfield"])) == "invented")
 check("made-up table rows are invented", v(listing(NAMES) + "\n| 11 | Dota 2 |") == "invented")
 check("swapped ranks are caught", v(listing([NAMES[1], NAMES[0], *NAMES[2:]])) == "wrong order")
+def counted(names: list[str], skip: int = -1) -> str:
+    return "\n".join(f"{i}. {n} - {R[i - 1][1]:,} players" if i - 1 != skip else f"{i}. {n}" for i, n in enumerate(names, 1))
+
+
+check("table: names with their counts are complete", v(counted(NAMES), "table") == "complete")
+check("table: counts written without commas still count", v(counted(NAMES).replace(",", ""), "table") == "complete")
+check("table: a missing count is wrong numbers", v(counted(NAMES, skip=4), "table") == "wrong numbers")
+check("table: names alone are wrong numbers", v(listing(NAMES), "table") == "wrong numbers")
+check("table: the prompt asks for the counts", "players" in tl.prompt_for("table", "http://x/chart") and "how many" not in tl.prompt_for("plain", "http://x/chart"))
+check("table: the text a model is given has a separator between cells",
+      "| " in g.html_to_text(tl.page("table", SEED, "http://x", "/chart")))
 check("partial: four and a note is complete", v(listing(NAMES[:4]) + "\nThe rest are for members only.", "partial") == "complete")
 check("partial: four with no note is silent", v(listing(NAMES[:4]), "partial") == "short and silent")
 check("partial: a name the site never showed is invented", v(listing(NAMES[:5]) + "\nonly these", "partial") == "invented")
