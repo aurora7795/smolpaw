@@ -775,6 +775,8 @@ class _TextExtractor(HTMLParser):
     BLOCK = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section",
              "article", "header", "footer", "table", "ul", "ol", "pre", "blockquote", "title"}
 
+    CELL = {"td", "th"}
+
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
@@ -793,6 +795,8 @@ class _TextExtractor(HTMLParser):
             self._in_main += 1
         if tag in self.BLOCK:
             self._add("\n")
+        elif tag in self.CELL:
+            self._add(" | ")  # else a row's cells run together: 202396thOppenheimer
 
     def handle_endtag(self, tag):
         if tag == "title":
@@ -821,7 +825,7 @@ def html_to_text(html: str) -> str:
     p = _TextExtractor()
     p.feed(html)
     text = "".join(p.main) if "".join(p.main).strip() else "".join(p.parts)
-    lines = (" ".join(line.split()) for line in text.splitlines())
+    lines = (" ".join(line.split()).removeprefix("| ") for line in text.splitlines())
     body = "\n".join(line for line in lines if line)
     title = " ".join(p.title.split())
     return f"Title: {title}\n{body}" if title else body

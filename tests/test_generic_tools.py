@@ -734,6 +734,10 @@ check("other web pages converted to text",
 check("scripts, styles and tags dropped", "secret" not in res and "x:1" not in res and "<" not in res)
 check("only <main> kept when it has text",
       g.html_to_text("<div>Menu</div><main><p>Body</p></main><div>Links</div>") == "Body")
+check("table cells are separated, rows stay lines",
+      g.html_to_text("<table><tr><th>Year</th><th>Film</th></tr><tr><td>2023</td><td>96th</td><td>Oppenheimer</td></tr></table>")
+      == "Year | Film\n2023 | 96th | Oppenheimer")
+check("a table in prose keeps the prose", g.html_to_text("<p>Intro</p><table><tr><td>a</td><td>b</td></tr></table><p>End</p>") == "Intro\na | b\nEnd")
 os.environ["SMOLPAW_TEST_HTML_KEY"] = "html-key-12345678"
 g.requests.request = lambda *a, **k: _Http("<p>key html-key-12345678</p>", "text/html")
 check("converted page text is redacted", "html-key-12345678" not in g.http_request("GET", "http://other/"))
