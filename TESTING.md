@@ -106,4 +106,4 @@ welcome: `gh issue create` or the web UI, no special access needed for a public 
 
 ## Top-ten answer eval
 
-`.venv/bin/python tests/eval.py --backend ollama --model <id> --toplist all --n 20` serves a local page of ten invented games in four shapes (`plain`, `buried`, `split`, `partial`) and scores each answer as complete, short and says so, short and silent, invented, wrong order or did not finish (`tests/toplist_fixture.py`). `web_search` is removed. Read any answer the scorer calls silent or invented before quoting a count: the phrases it accepts are a fixed list.
+`.venv/bin/python tests/eval.py --backend ollama --model <id> --toplist all --n 20` serves a local page of ten invented games in five shapes (`plain`, `buried`, `split`, `partial`, and `table`, which also asks for the player counts) and scores each answer as complete, short and says so, short and silent, invented, wrong order or did not finish (`tests/toplist_fixture.py`). `web_search` is removed. Read any answer the scorer calls silent or invented before quoting a count: the phrases it accepts are a fixed list.
