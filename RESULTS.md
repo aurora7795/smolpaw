@@ -2140,3 +2140,18 @@ Live web, 10 list questions per set on Gemma 4 E4B and Qwen 3.5 4B (`tests/live_
 - The change makes it more lenient: a made-up word that happens to sit inside a longer word on the page now passes.
 - Of the true warnings, one caught two Studio Ghibli films that do not exist (Gemma). The others were correct facts listed from memory.
 - Not measured: how many unread entries went unnoticed on live pages.
+
+## Table cells separated in page text (#171), 2026-12-10
+
+Question: does separating `<td>`/`<th>` cells with ` | ` change answers about a table? New `table` case in `tests/toplist_fixture.py` (run with `tests/eval.py --toplist table`): ten invented games as an HTML table of rank, game and players; the prompt also asks for each game's player count; pass = all ten names in order, nothing made up, every count shown. `web_search` removed, Ollama, 32K context, max 20 steps.
+
+Criterion, stated before the runs: n=20 per model per arm; keep the fix as a measured improvement only if "complete" rises for at least one model by Fisher exact p<0.05 and neither model gets worse by the same test; otherwise report no measurable effect.
+
+| Model | Cells run together (before) | Cells separated (after) |
+|---|---|---|
+| Gemma 4 E4B | 20/20 complete | 19/20 complete (one answer said only "listed above") |
+| Qwen 3.5 4B | 20/20 complete | 19/20 complete (one answer gave up on ranks 5-8 and 10) |
+
+- Result: no measurable effect. Both arms were already at the ceiling, so the table could not show an improvement; 20 against 19 is p=1. The one failure per model after the change looks like ordinary run-to-run noise, not a reaction to the separator, but n=20 cannot rule a small harm out.
+- Why it was easy: in this fixture the cells differ in kind (rank, words, a comma-formatted number), so models read `1Hollow Lantern412,331` correctly. The bug that prompted #171 (a year, an ordinal and a name run together in award tables) is not reproduced by it, so this does not show the fix helps on those pages. A harder fixture (adjacent numeric cells) would.
+- The fix stays on main: it makes the text a person can read, and there is no sign of harm. Logs: `logs/eval-20261210-*-toplist-table-table171{old,new}.json`; the "before" arm ran from a worktree at the commit before the fix.
