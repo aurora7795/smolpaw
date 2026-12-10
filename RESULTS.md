@@ -2172,3 +2172,19 @@ The first table case could not show an effect, so two harder ones were added to 
 - The failures before were confident wrong numbers (for example "Cinder Burrow had 99 entries and won 14 times"), not refusals, so a person would not have noticed them either.
 - Caveat: the fixture was built to reproduce the bug, so it shows the fix works where the bug bites, not how often real pages have adjacent bare-number cells. Real pages mostly have separators or unit suffixes. Pass means both numbers appear in the answer and no other film is named.
 - Logs: `logs/eval-20261210-*-toplist-figures-figures171{old,new}.json`.
+
+### Paging on a long page with varied filler (#170, 2026-12-10)
+
+Question: were the `buried` failures after #168 an artefact of the fixture's filler (one paragraph repeated 60 times)? New `varied` case in `tests/toplist_fixture.py` (`--toplist varied`): the same page shape, the list about 10,600 characters in (10,700 for `buried`), but 28 different paragraphs under headings, with no game words in them. Gemma 4 E4B and Qwen 3.5 4B, Ollama, 32K context, max 20 steps, `web_search` removed, n=20 each, current `main`.
+
+Criterion, stated before the runs: compare "complete" with the earlier `buried` runs on the same code (Gemma 12/40, Qwen 20/40). A clearly better rate on `varied` (Fisher p<0.05) would mean the repeated filler made `buried` look harder than it is; otherwise the filler is not the cause and the chunk size is tried next.
+
+| Model | `buried` (repeated filler) | `varied` (different filler) |
+|---|---|---|
+| Gemma 4 E4B | 12/40 complete | 3/20 complete: 16 short and says so, 1 invented |
+| Qwen 3.5 4B | 20/40 complete | 11/20 complete: 5 short and says so, 3 invented, 1 short and silent |
+
+- Result: the filler is not the cause. Gemma 3/20 against 12/40 (p=0.17 that `buried` is higher, no difference shown), Qwen 11/20 against 20/40 (p=0.46). The earlier `buried` runs were not repeated in the same session, so this compares across sessions on the same code.
+- Models stop early. Offsets in the logs show Gemma reading from character 3,962 (where `http_request` cuts the page) and then at most two more `fetch_page` chunks (6,462; 8,962); 16 of 20 stopped after one or two chunks, and only the 4 that went on to 8,962 reached the chunk that holds the list (3 of 20 were complete). Qwen read further (several runs went on to 10,000) and still often stopped short or gave up on part of the list.
+- Gemma mostly says so when it stops (16 of 20 "short and says so"), which is the honest failure; invented answers were 1 of 20 (Gemma) and 3 of 20 (Qwen).
+- Logs: `logs/eval-20261210-*-toplist-varied-varied170.json`.
