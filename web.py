@@ -1391,6 +1391,74 @@ main { display:flex; flex-direction:column; min-height:100vh; padding:0 16px; ma
   #setcard > summary, #schedulescard > summary { display:none; }
   .feed pre { font-size:13px; }
 }
+/* ---- polish layer: palette, depth, motion ---- */
+:root { --bg:#f4f3ef; --card:#fff; --ink:#1b1c20; --muted:#6a6c75; --line:#e3e1da; --accent:#3b6df0; --accent2:#7a5af8;
+        --accent-soft:rgba(59,109,240,.10); --shadow:0 1px 2px rgba(20,20,30,.06), 0 8px 24px -12px rgba(20,20,30,.18);
+        --radius:14px; --glow:0 0 0 3px rgba(59,109,240,.22); }
+@media (prefers-color-scheme: dark) { :root { --bg:#0f1014; --card:#181a20; --ink:#ececf1; --muted:#8e919c; --line:#272a33;
+        --accent:#7aa2ff; --accent2:#a78bfa; --accent-soft:rgba(122,162,255,.12);
+        --shadow:0 1px 2px rgba(0,0,0,.4), 0 12px 32px -14px rgba(0,0,0,.7); --glow:0 0 0 3px rgba(122,162,255,.25); } }
+body { font:15.5px/1.55 Inter, -apple-system, "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing:antialiased;
+       background:radial-gradient(1200px 600px at 70% -10%, var(--accent-soft), transparent 60%), var(--bg); background-attachment:fixed; }
+::selection { background:var(--accent-soft); }
+* { scrollbar-width:thin; scrollbar-color:var(--line) transparent; }
+button { transition:filter .15s, transform .08s, background .15s, border-color .15s, color .15s; cursor:pointer; letter-spacing:.01em; }
+button:hover:not(:disabled) { filter:brightness(1.08); }
+button:active:not(:disabled) { transform:scale(.97); }
+button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible { outline:none; box-shadow:var(--glow); }
+button:not(.yes):not(.no):not(.ghost):not(.nav):not(.copybtn):not(#try) { background:linear-gradient(135deg,#3f68e8,#6d4ae0); color:#fff; }
+button.ghost:hover:not(:disabled) { color:var(--ink); border-color:var(--muted); filter:none; }
+button.yes, button.no { box-shadow:0 4px 14px -6px currentColor; }
+.card { border-radius:var(--radius); box-shadow:var(--shadow); }
+.pending { background:var(--card); border:1px solid var(--accent); box-shadow:var(--glow), var(--shadow); animation:pop .25s ease-out; }
+.pending h2 { color:var(--accent); }
+@keyframes pop { from { opacity:0; transform:translateY(6px); } }
+@keyframes rise { from { opacity:0; transform:translateY(4px); } }
+.bubble, .reply, #thread .card { animation:rise .25s ease-out; }
+code, pre { font-family:"JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace; }
+code { background:var(--accent-soft); padding:1px 5px; border-radius:5px; font-size:.9em; }
+textarea, select, input:not([type="checkbox"]) { transition:border-color .15s, box-shadow .15s; }
+textarea:focus, select:focus, input:focus { border-color:var(--accent); outline:none; }
+/* sidebar */
+aside { background:color-mix(in srgb, var(--card) 85%, transparent); backdrop-filter:blur(14px); gap:4px; }
+aside h1 { display:flex; align-items:center; font-size:21px; letter-spacing:-.01em; }
+.logo { box-shadow:0 0 0 2px var(--line); }
+#newchat { background:linear-gradient(135deg,#3f68e8,#6d4ae0); color:#fff; padding:11px; border-radius:12px;
+           box-shadow:0 6px 18px -8px var(--accent); margin-bottom:10px; }
+.nav { position:relative; font-weight:500; }
+.nav.on { background:var(--accent-soft); color:var(--accent); font-weight:600; }
+.nav.on::before { content:""; position:absolute; left:0; top:20%; bottom:20%; width:3px; border-radius:3px; background:var(--accent); }
+.recents h2 { margin:14px 0 6px 10px; }
+.runitem { border-radius:9px; border:1px solid transparent; transition:background .15s; }
+.runitem:hover { background:var(--accent-soft); color:var(--ink); }
+.runitem.on { background:var(--accent-soft); border-color:var(--line); color:var(--ink); }
+.runitem .runmeta, .runmeta { font-size:11.5px; opacity:.8; }
+aside .meta#meta { padding:10px 8px 0; border-top:1px solid var(--line); margin-top:8px; font-size:12px; }
+/* chat */
+#welcome h2 { font-size:26px; letter-spacing:-.02em; }
+#welcome h2::before { content:""; display:block; width:64px; height:64px; margin:0 auto 16px; border-radius:50%;
+   background:url("__ICON__") center/cover; box-shadow:0 0 0 3px var(--line), 0 12px 32px -8px var(--accent); }
+#try { border-radius:var(--radius); box-shadow:var(--shadow); transition:opacity .5s ease, transform .15s, border-color .15s; }
+#try:hover { border-color:var(--accent); transform:translateY(-2px); }
+.bubble { background:linear-gradient(135deg,#3f68e8,#6d4ae0); color:#fff; border:0; box-shadow:0 8px 20px -10px var(--accent); }
+.reply { background:var(--card); border:1px solid var(--line); border-radius:4px 18px 18px 18px; padding:12px 16px; box-shadow:var(--shadow); }
+.copybtn { border-radius:8px; }
+.copybtn:hover { color:var(--ink); border-color:var(--muted); filter:none; }
+summary { list-style:none; display:flex; align-items:center; gap:6px; }
+summary::-webkit-details-marker { display:none; }
+summary::before { content:"\\25B8"; display:inline-block; transition:transform .15s; font-size:11px; }
+details[open] > summary::before { transform:rotate(90deg); }
+.feed pre { padding:10px; background:var(--bg); border-radius:10px; border:1px solid var(--line); max-height:420px; overflow:auto; }
+/* composer */
+#dock { background:linear-gradient(to top, var(--bg) 70%, transparent); }
+.composer { border-radius:24px; box-shadow:var(--shadow); transition:border-color .15s, box-shadow .15s; }
+.composer:focus-within { border-color:var(--accent); box-shadow:var(--glow), var(--shadow); }
+.composer select { background:var(--bg); cursor:pointer; }
+.composer button { box-shadow:0 4px 14px -6px var(--accent); }
+.composer button.ghost { box-shadow:none; }
+.badge { border-radius:999px; }
+#topbar { backdrop-filter:blur(12px); background:color-mix(in srgb, var(--bg) 80%, transparent); }
+@media (prefers-reduced-motion: reduce) { .bubble, .reply, #thread .card, .pending { animation:none; } button { transition:none; } }
 </style></head><body data-view="chat">
 <div id="topbar"><button id="menubtn" aria-label="Menu" aria-expanded="false">&#9776;</button>
   <span class="title"><img class="logo" src="__ICON__" alt="">SmolPaw</span><button id="topnew" aria-label="New chat">+</button></div>

@@ -4,6 +4,9 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Changed
+- Web page restyle (CSS only, no behaviour change): softer palette with gradient accent, glowing focus rings, frosted sidebar with an active-item marker, gradient user bubbles, card shadows, a paw logo on the welcome screen, animated disclosure arrows and subtle entry motion (disabled under reduced motion).
+
 ### Fixed
 - A declined `run_shell` action now names its command in the `[Harness says]` summary and in the `(approving: ...)` reminder on long prompts; both kept only the first line ([#172](https://github.com/aurora7795/smolpaw/issues/172)).
 - `setup.sh` changes to its own folder before removing `.venv`, installs from `requirements.txt` (so the minimum versions apply) and is a bash script with platform-neutral messages ([#173](https://github.com/aurora7795/smolpaw/issues/173)).
