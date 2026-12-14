@@ -1458,6 +1458,15 @@ details[open] > summary::before { transform:rotate(90deg); }
 .composer button.ghost { box-shadow:none; }
 .badge { border-radius:999px; }
 #topbar { backdrop-filter:blur(12px); background:color-mix(in srgb, var(--bg) 80%, transparent); }
+/* ---- sidebar organisation (Open WebUI style) ---- */
+.nav { display:flex; align-items:center; gap:10px; padding:8px 12px; font-size:14.5px; }
+.nav i { font-style:normal; width:18px; text-align:center; opacity:.8; font-size:15px; }
+.rungroup { font-size:11.5px; font-weight:600; color:var(--muted); margin:14px 0 4px 10px; }
+.rungroup:first-child { margin-top:2px; }
+.runitem { display:flex; align-items:center; gap:8px; padding:6px 10px; margin-bottom:1px; font-size:13.5px; }
+.runitem .runtitle { flex:1; min-width:0; display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.runitem .runmeta { flex:none; font-size:11.5px; color:var(--muted); font-variant-numeric:tabular-nums; }
+.runitem .badge { flex:none; margin:0; }
 @media (prefers-reduced-motion: reduce) { .bubble, .reply, #thread .card, .pending { animation:none; } button { transition:none; } }
 </style></head><body data-view="chat">
 <div id="topbar"><button id="menubtn" aria-label="Menu" aria-expanded="false">&#9776;</button>
@@ -1465,9 +1474,9 @@ details[open] > summary::before { transform:rotate(90deg); }
 <div id="scrim" hidden></div>
 <aside><h1><img class="logo" src="__ICON__" alt="">SmolPaw</h1>
   <button id="newchat">+ New chat</button>
-  <button class="nav on" data-view="chat">Chat</button>
-  <button class="nav" id="schednav" data-view="schedules" hidden>Schedules</button>
-  <button class="nav" data-view="settings">Settings</button>
+  <button class="nav on" data-view="chat"><i>&#128172;</i>Chat</button>
+  <button class="nav" id="schednav" data-view="schedules" hidden><i>&#9200;</i>Schedules</button>
+  <button class="nav" data-view="settings"><i>&#9881;</i>Settings</button>
   <div class="card" id="approvalscard" hidden>
     <h2>Needs approval</h2>
     <div id="approvalslist"></div>
@@ -2270,29 +2279,56 @@ function renderRuns() {
     return;
   }
   const approvalIds = new Set(approvalsData.map(a => a.id));
+  let group = null;
   for (const r of runsData) {
+    const when = new Date((r.summary.split(" \u00b7 ")[0] || "").replace(" ", "T"));
+    const g = runGroup(when);
+    if (g !== group) {
+      group = g;
+      const h = document.createElement("div");
+      h.className = "rungroup"; h.textContent = g;
+      container.appendChild(h);
+    }
     const row = document.createElement("div");
     row.className = "runitem" + (r.id === selectedRunId ? " on" : "");
-    row.title = r.summary;
+    row.title = r.summary + (r.turns > 1 ? " \u00b7 " + r.turns + " messages" : "");
     const t = document.createElement("div");
     t.className = "runtitle";
     t.textContent = r.title || r.summary;
     row.appendChild(t);
-    const m = document.createElement("div");
-    m.className = "runmeta";
-    m.textContent = r.summary.split(" · ")[0].replace("T", " ").slice(0, 16);
-    if (r.turns > 1) m.textContent += " · " + r.turns + " messages";
     const ridStem = (r.id || "").replace(/\\.jsonl$/, "");
     if (approvalIds.has(r.id) || approvalIds.has(ridStem)) {
       const badge = document.createElement("span");
       badge.className = "badge";
       badge.textContent = "needs approval";
-      m.appendChild(badge);
+      row.appendChild(badge);
     }
+    const m = document.createElement("div");
+    m.className = "runmeta";
+    m.textContent = runAge(when);
     row.appendChild(m);
     row.onclick = () => selectRun(r);
     container.appendChild(row);
   }
+}
+function runAge(d) {
+  if (isNaN(d)) return "";
+  const m = Math.max(0, (Date.now() - d) / 60000);
+  if (m < 1) return "now";
+  if (m < 60) return Math.floor(m) + "m";
+  if (m < 1440) return Math.floor(m / 60) + "h";
+  if (m < 10080) return Math.floor(m / 1440) + "d";
+  return Math.floor(m / 10080) + "w";
+}
+function runGroup(d) {
+  if (isNaN(d)) return "Earlier";
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  const days = Math.floor((start - d) / 86400000) + 1;
+  if (d >= start) return "Today";
+  if (days <= 1) return "Yesterday";
+  if (days <= 7) return "Previous 7 days";
+  if (days <= 30) return "Previous 30 days";
+  return d.toLocaleString(undefined, {month: "long", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric"});
 }
 async function loadRuns() {
   try { runsData = (await api("/api/runs")) || []; renderRuns(); } catch (e) {}

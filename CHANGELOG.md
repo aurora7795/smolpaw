@@ -5,6 +5,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 ## [Unreleased]
 
 ### Changed
+- Web sidebar organised like Open WebUI: recent chats grouped under Today, Yesterday, Previous 7 days, Previous 30 days and month headings; one-line rows with the age (`1h`, `3d`, `2w`) on the right; icons on the nav items. The message count moved to the row tooltip.
 - Web page restyle (CSS only, no behaviour change): softer palette with gradient accent, glowing focus rings, frosted sidebar with an active-item marker, gradient user bubbles, card shadows, a paw logo on the welcome screen, animated disclosure arrows and subtle entry motion (disabled under reduced motion).
 
 ### Fixed
