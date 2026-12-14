@@ -13,6 +13,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - `SMOLPAW_OLLAMA_URL` and `SMOLPAW_LMSTUDIO_URL` point SmolPaw at a model server on another machine ([#174](https://github.com/aurora7795/smolpaw/issues/174)). A non-local server prints a warning at start (and a second for plain `http` to a non-private host). It does not change the prompt. Tested with unit tests only; no run against a real remote server. `web.py` and the eval scripts skip the local `lms` unload for a remote LM Studio, and warnings print at start only, not when switching backend in the web page.
 
 ### Changed
+- Web sidebar organised like Open WebUI: recent chats grouped under Today, Yesterday, Previous 7 days, Previous 30 days and month headings; one-line rows with the age (`1h`, `3d`, `2w`) on the right; icons on the nav items. The message count moved to the row tooltip.
 - Web page restyle (CSS only, no behaviour change): softer palette with gradient accent, glowing focus rings, frosted sidebar with an active-item marker, gradient user bubbles, card shadows, a paw logo on the welcome screen, animated disclosure arrows and subtle entry motion (disabled under reduced motion).
 
 ### Fixed
