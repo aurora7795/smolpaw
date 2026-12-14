@@ -12,6 +12,9 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - `tests/run_all.py` runs every test file and exits 1 if one fails; GitHub Actions runs it on Linux and macOS for each push to `main` ([#189](https://github.com/aurora7795/smolpaw/issues/189)).
 - `SMOLPAW_OLLAMA_URL` and `SMOLPAW_LMSTUDIO_URL` point SmolPaw at a model server on another machine ([#174](https://github.com/aurora7795/smolpaw/issues/174)). A non-local server prints a warning at start (and a second for plain `http` to a non-private host). It does not change the prompt. Tested with unit tests only; no run against a real remote server. `web.py` and the eval scripts skip the local `lms` unload for a remote LM Studio, and warnings print at start only, not when switching backend in the web page.
 
+### Changed
+- Web page restyle (CSS only, no behaviour change): softer palette with gradient accent, glowing focus rings, frosted sidebar with an active-item marker, gradient user bubbles, card shadows, a paw logo on the welcome screen, animated disclosure arrows and subtle entry motion (disabled under reduced motion).
+
 ### Fixed
 - The tracking and housekeeping evals approve a shell command only when they read it the way the shell will, with listed options only. Slightly more commands are now declined or approved than before, so shell approvals in new runs are not exactly comparable with earlier ones.
 - `edit_file` and `write_file` overwrote changes made to the file while their prompt waited. They now write nothing and say the file changed ([#184](https://github.com/aurora7795/smolpaw/issues/184)).
