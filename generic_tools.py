@@ -87,9 +87,17 @@ def _visible(text: str, one_line: bool = False) -> str:
 LONG_PROMPT_LINES, LONG_PROMPT_CHARS = 20, 1500
 
 
+def _headline(desc: str) -> str:
+    """One line naming an action: the first line, plus an indented target line after a trailing ':' (#172)."""
+    lines = desc.splitlines() or [""]
+    if lines[0].rstrip().endswith(":") and len(lines) > 1 and lines[1].startswith("  "):
+        return f"{lines[0].rstrip()} {lines[1].strip()}"
+    return lines[0]
+
+
 def _ask(prompt: str) -> bool:
     if prompt.count("\n") > LONG_PROMPT_LINES or len(prompt) > LONG_PROMPT_CHARS:
-        prompt += f"\n(approving: {prompt.splitlines()[0]})"  # the first line has scrolled away by now
+        prompt += f"\n(approving: {_headline(prompt)})"  # the first line has scrolled away by now
     reset = "\x1b[0m" if sys.stdout.isatty() else ""  # in case earlier output left text hidden or recoloured
     with _ASK_LOCK:
         return input(f"{reset}\n{prompt} [y/N] ").strip().lower() == "y"
@@ -427,7 +435,7 @@ def _approved(desc: str) -> bool:
     ok = CONFIRM(desc)
     _log("confirm", desc=desc, approved=ok)
     if not ok:
-        ACTIONS.append(f"declined: {desc.splitlines()[0]}")
+        ACTIONS.append(f"declined: {_headline(desc)}")
     return ok
 
 
@@ -435,6 +443,17 @@ def _approved(desc: str) -> bool:
 
 def _resolve(path: str) -> Path:
     return (WORKSPACE / os.path.expanduser(path)).resolve()
+
+
+def _missing_hint(path: str) -> str:
+    """For a path missing under workspace/ that exists one level up, say so (#175)."""
+    if _resolve(path).exists() or os.path.isabs(os.path.expanduser(path)):
+        return ""
+    rel = path.removeprefix("./")
+    up = f"../{rel}" if rel.strip("./") else ""
+    if up and _in_scope(up) and _resolve(up).exists():
+        return f" Not found in workspace/. Did you mean {up}?"
+    return ""
 
 
 def _in_scope(path: str) -> bool:
@@ -1438,7 +1457,7 @@ def read_file(path: str, offset: int = 0) -> str:
         content = p.read_text()
     except (OSError, UnicodeDecodeError) as exc:
         _log("read_file", path=path, result=f"error ({type(exc).__name__})")
-        return f"ERROR: {exc}"
+        return f"ERROR: {exc}{_missing_hint(path)}"
     _log("read_file", path=path, result="ok")
     return _page(_redact(content), offset)
 
@@ -1479,7 +1498,7 @@ def list_dir(path: str = ".") -> str:
                 lines.append(f"{e.name}  {_size(e.stat().st_size)}")
     except OSError as exc:
         _log("list_dir", path=path, result=f"error ({type(exc).__name__})")
-        return f"ERROR: {exc}"
+        return f"ERROR: {exc}{_missing_hint(path)}"
     folders = sum(e.is_dir() for e in entries)
     head = f"{p}: {len(entries)} entries ({folders} folders, {len(entries) - folders} files)"
     if len(entries) > LIST_DIR_MAX:

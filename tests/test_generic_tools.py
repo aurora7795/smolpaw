@@ -4251,5 +4251,26 @@ try:
 finally:
     g.CLIP_STYLE = _saved_style
 
+# --- #172: a declined action names what was declined; #175: hint for a path one level up ---
+g.ACTIONS.clear()
+answer["value"] = False
+g.run_shell("rm a.txt")
+check("declined summary names the command", g.ACTIONS and g.ACTIONS[-1] == "declined: Run shell command in workspace/: rm a.txt")
+check("_headline keeps a one-line description", g._headline("List folder") == "List folder")
+long_prompt = "Run shell command in workspace/:\n  echo hi\n" + "x\n" * (g.LONG_PROMPT_LINES + 2)
+shown = []
+_real_input = __builtins__["input"] if isinstance(__builtins__, dict) else __builtins__.input
+import builtins  # noqa: E402
+builtins.input = lambda prompt="": shown.append(prompt) or "n"
+g._ask(long_prompt)
+builtins.input = _real_input
+check("long-prompt reminder names the command", "(approving: Run shell command in workspace/: echo hi)" in shown[0])
+answer["value"] = True
+g.SKILLS.mkdir(exist_ok=True)
+(g.SKILLS / "one.md").write_text("# One")
+check("list_dir of a path that exists one level up gets a hint", "Did you mean ../skills?" in g.list_dir("skills"))
+check("read_file of a path that exists one level up gets a hint", "Did you mean ../skills/one.md?" in g.read_file("skills/one.md"))
+check("a missing path with no match gets no hint", "Did you mean" not in g.list_dir("nothing_here"))
+
 sys.exit(1 if check.failed else 0)
 
