@@ -28,7 +28,7 @@ SmolPaw exists to see how much of what OpenClaw does can run on small local mode
 | First-call prompt | about 24K tokens (system prompt about 68K characters: workspace memory, skills, tool docs) | about 2.3K to 2.7K tokens today (it was 4.1K to 4.4K until 2026-11-16, when the duplicate tool list was removed, and 2.2K to 2.9K in early builds; [RESULTS.md](RESULTS.md)) |
 | A question about a real service ("What's in my Radarr queue?") | correct, 11s, 3 model turns | correct, 35 to 71s on LM Studio and 20 to 43s on Ollama, 3 to 7 steps (12 of 12 runs across both runtimes after the harness fixes) |
 | An API the model has never seen (invented "Tidepool" API) | not run | 6 of 6, then 17 of 18 on harder variants on LM Studio (404 at the root, details on a second endpoint, pagination); 25 of 30 clean passes on Ollama, weakest on the details variant |
-| Cost per task | about $0.0013, and the prompt goes to a cloud provider | no per-task cost; model inference stays on the machine |
+| Cost per task | about $0.0013, and the prompt goes to a cloud provider | no per-task cost; model inference stays on the machine (unless you point it at a model server on another machine, see below) |
 
 **What it means for limited hardware**
 
@@ -138,6 +138,8 @@ python3 agent.py
 ```
 
 SmolPaw has no built-in model. It takes the server and model from `--backend` and `--model`, else from `SMOLPAW_BACKEND` (`ollama` or `lmstudio`) and `SMOLPAW_MODEL` in `.env`, else it asks the local servers what they have: a single model is used and named; with several, the terminal asks you to pick one, while `-p`, a piped run and `web.py` stop and list them. A saved `SMOLPAW_MODEL` is ignored when `--backend` names a different server from `SMOLPAW_BACKEND`.
+
+**Model server on another machine.** Set `SMOLPAW_OLLAMA_URL` or `SMOLPAW_LMSTUDIO_URL` (in `.env` or the environment) to the server's address, for example `http://192.168.1.20:11434` (a trailing `/v1` is optional). Unset, they are `http://127.0.0.1:11434` and `http://127.0.0.1:1234`. Then the prompt, tool results and the contents of files the agent reads leave this machine for that server, so SmolPaw prints a warning at start, with a second one for plain `http` to a host outside private address ranges (use `https` or a tunnel). Only a server on this machine skips `HTTP_PROXY`; if you use a proxy, add the server's host to `NO_PROXY`. Switching backend in `web.py` unloads the old Ollama model through its URL, but cannot unload an LM Studio model on another machine, and the eval and speed scripts' `lms` load and unload only work on a local LM Studio. The server still gets a fixed placeholder key, so one that needs a real key is not supported.
 
 | Flag | Default | Notes |
 |---|---|---|

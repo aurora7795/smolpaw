@@ -43,12 +43,14 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import generic_tools as g  # noqa: E402
 from agent import BACKENDS, NO_ANSWER, build_agent, load_env, repeat_tail, step_trace  # noqa: E402
+import model_status  # noqa: E402
+from model_choice import backend_url  # noqa: E402
 from smolagents.memory import ActionStep  # noqa: E402
 from smolagents.utils import AgentMaxStepsError, AgentParsingError  # noqa: E402
 from tests import fake_radarr, housekeeping_fixture, linux_fixture, probe_fixture, readonly_fixture, real_radarr, toplist_fixture, tracking_fixture  # noqa: E402
 
 LMS = Path.home() / ".lmstudio/bin/lms"
-OLLAMA = BACKENDS["ollama"]["url"].removesuffix("/v1")
+OLLAMA = backend_url("ollama").removesuffix("/v1")
 ROOT = Path(__file__).parent.parent
 TIDEPOOL_PROMPT = ("Using the Tidepool service at {url}, which vessel has the biggest cargo "
                    "capacity, and what is that capacity?")
@@ -130,7 +132,8 @@ def ollama_loaded() -> list[dict]:
 def unload_all(force_lms: bool = False) -> None:
     """Free memory on both servers: only one model fits on 16GB."""
     # Without force_lms, call lms only when LM Studio's server is up, so an Ollama run does not start it.
-    if LMS.exists() and (force_lms or server_up(BACKENDS["lmstudio"]["url"] + "/models")):
+    local_lms = model_status.is_loopback(backend_url("lmstudio"))  # the lms binary only reaches this machine
+    if local_lms and LMS.exists() and (force_lms or server_up(backend_url("lmstudio") + "/models")):
         lms("unload", "--all")
     for m in ollama_loaded():
         requests.post(f"{OLLAMA}/api/generate", json={"model": m["name"], "keep_alive": 0}, timeout=60)

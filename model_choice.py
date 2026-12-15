@@ -1,9 +1,11 @@
 """Which model server and model to use. SmolPaw has no built-in model: a download must not assume one."""
 
+import ipaddress
 import json
 import os
 import sys
 import urllib.request
+from urllib.parse import urlparse
 
 import model_status
 
@@ -13,6 +15,46 @@ BACKENDS = {
     "ollama": {"url": "http://127.0.0.1:11434/v1", "key": "ollama"},
 }
 NAMES = {"lmstudio": "LM Studio", "ollama": "Ollama"}
+URL_ENV = {"lmstudio": "SMOLPAW_LMSTUDIO_URL", "ollama": "SMOLPAW_OLLAMA_URL"}
+
+
+def backend_url(backend: str) -> str:
+    """The backend's OpenAI-style base URL (ending in /v1): SMOLPAW_OLLAMA_URL or SMOLPAW_LMSTUDIO_URL if set, else the
+    local default. Read on each call because .env is loaded after this module is imported (#174)."""
+    raw = os.environ.get(URL_ENV[backend], "").strip()
+    if not raw:
+        return BACKENDS[backend]["url"]
+    parsed = urlparse(raw)
+    try:
+        port_ok = parsed.port is None or parsed.port > 0
+    except ValueError:
+        port_ok = False
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or not port_ok or parsed.query or parsed.fragment:
+        raise NoModel(f"{URL_ENV[backend]}={raw!r} is not a URL like http://host:port.")
+    base = raw.rstrip("/").removesuffix("/v1").rstrip("/")
+    return base + "/v1"
+
+
+def is_private_host(host: str) -> bool:
+    """A host on a network the user probably controls: a private or link-local address, or a local name."""
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_private or ip.is_link_local or ip.is_loopback
+    except ValueError:
+        return "." not in host or host.endswith((".local", ".lan", ".home", ".internal"))
+
+
+def remote_warnings(backend: str) -> list[str]:
+    """Lines to show when the backend's server is not on this machine; empty for a local one."""
+    url = backend_url(backend)
+    if model_status.is_loopback(url):
+        return []
+    parsed = urlparse(url)
+    lines = [f"{NAMES[backend]} is at {parsed.hostname}, another machine: prompts, tool results and file contents "
+             "are sent to it."]
+    if parsed.scheme == "http" and not is_private_host(parsed.hostname or ""):
+        lines.append("That is plain HTTP to a host outside private address ranges; use https or a tunnel.")
+    return lines
 
 
 class NoModel(Exception):
@@ -23,7 +65,7 @@ def server_models(backend: str) -> list[str] | None:
     """Chat model ids the backend's server lists (both expose the OpenAI-style /models, LM Studio's including
     downloaded models that are not loaded); embedding models are left out; None if the server does not answer."""
     try:
-        req = urllib.request.Request(BACKENDS[backend]["url"] + "/models",
+        req = urllib.request.Request(backend_url(backend) + "/models",
                                      headers={"Authorization": f"Bearer {BACKENDS[backend]['key']}"})
         with model_status.urlopen(req, timeout=3) as r:
             data = json.loads(r.read(1_000_000))
@@ -56,7 +98,7 @@ def choose(backend: str | None = None, model: str | None = None, interactive: bo
     found = {b: server_models(b) for b in wanted}
     up = [b for b in wanted if found[b] is not None]
     if not up:
-        where = " or ".join(f"{NAMES[b]} at {BACKENDS[b]['url']}" for b in wanted)
+        where = " or ".join(f"{NAMES[b]} at {backend_url(b)}" for b in wanted)
         raise NoModel(f"No model server answered. Start {where}, then run SmolPaw again.")
 
     if model:  # only the server is missing

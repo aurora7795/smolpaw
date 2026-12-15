@@ -94,7 +94,7 @@ def parse_calls(message: dict) -> tuple[list[tuple[str, dict]], list[str]]:
 
 
 def chat(backend: str, model: str, prompt: str, tools: bool = True, max_tokens: int = 2000) -> dict:
-    b = ev.BACKENDS[backend]
+    b = {**ev.BACKENDS[backend], "url": ev.backend_url(backend)}
     body = {"model": model, "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}],
             "max_tokens": max_tokens}
     if tools:
@@ -127,7 +127,7 @@ def stage_loads(args) -> tuple[bool, str, dict]:
 def estimate_speed(args, load_s: float) -> dict:
     """One-sample load, first-token and decode figures. A failure here is recorded, never a failed screen."""
     out: dict = {"load_s": load_s}
-    url = ev.BACKENDS[args.backend]["url"] + "/chat/completions"
+    url = ev.backend_url(args.backend) + "/chat/completions"
     try:
         first = speed.stream_request(url, speed.with_fresh_start(
             speed.first_call_body(args.model, args.backend), str(time.time())))

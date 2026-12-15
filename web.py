@@ -8,6 +8,7 @@ confirmation rules are unchanged: this only replaces where the prompts are answe
 """
 
 import argparse
+import sys
 import base64
 import hmac
 import itertools
@@ -34,7 +35,7 @@ import model_status
 import schedules
 import secret_store
 from agent import BACKENDS, MAX_STEPS, build_agent, load_env, run_request
-from model_choice import NoModel, choose, server_models
+from model_choice import NoModel, backend_url, choose, remote_warnings, server_models
 from scheduler import Scheduler
 from smolagents.models import ChatMessage, MessageRole
 
@@ -201,11 +202,13 @@ def release_model(backend: str, model: str) -> None:
     """
     try:
         if backend == "ollama":
-            req = urllib.request.Request(BACKENDS[backend]["url"].removesuffix("/v1") + "/api/generate",
+            req = urllib.request.Request(backend_url(backend).removesuffix("/v1") + "/api/generate",
                                          data=json.dumps({"model": model, "keep_alive": 0}).encode(),
                                          headers={"Content-Type": "application/json"})
             model_status.urlopen(req, timeout=10).close()
         elif backend == "lmstudio":
+            if not model_status.is_loopback(backend_url(backend)):
+                return  # the local lms binary cannot unload a model on another machine
             lms = shutil.which("lms") or str(Path.home() / ".lmstudio" / "bin" / "lms")
             if os.path.exists(lms):
                 subprocess.run([lms, "unload", model], capture_output=True, timeout=30, check=False)
@@ -1238,6 +1241,8 @@ def main() -> None:
     load_env()
     try:
         args.backend, model = choose(args.backend, args.model)
+        for line in remote_warnings(args.backend):
+            print(f"[Warning] {line}", file=sys.stderr)
     except NoModel as exc:
         raise SystemExit(f"[Error] {exc}")
     max_steps = args.max_steps or int(os.environ.get("MAX_STEPS", MAX_STEPS))
