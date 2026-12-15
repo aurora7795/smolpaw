@@ -4,6 +4,9 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Added
+- `SMOLPAW_OLLAMA_URL` and `SMOLPAW_LMSTUDIO_URL` point SmolPaw at a model server on another machine ([#174](https://github.com/aurora7795/smolpaw/issues/174)). A non-local server prints a warning at start (and a second for plain `http` to a non-private host). It does not change the prompt. Tested with unit tests only; no run against a real remote server. `web.py` and the eval scripts skip the local `lms` unload for a remote LM Studio, and warnings print at start only, not when switching backend in the web page.
+
 ### Fixed
 - A declined `run_shell` action now names its command in the `[Harness says]` summary and in the `(approving: ...)` reminder on long prompts; both kept only the first line ([#172](https://github.com/aurora7795/smolpaw/issues/172)).
 - `setup.sh` changes to its own folder before removing `.venv`, installs from `requirements.txt` (so the minimum versions apply) and is a bash script with platform-neutral messages ([#173](https://github.com/aurora7795/smolpaw/issues/173)).

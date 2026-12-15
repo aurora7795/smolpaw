@@ -26,7 +26,7 @@ from smolagents.utils import AgentError, AgentMaxStepsError
 
 import generic_tools
 import model_status
-from model_choice import BACKENDS, NoModel, choose
+from model_choice import BACKENDS, NoModel, backend_url, choose, remote_warnings
 import radarr_tools
 from generic_tools import GENERIC_TOOLS
 from radarr_tools import RADARR_TOOLS
@@ -361,7 +361,7 @@ def build_agent(model_id: str, agent_type: str = "code", max_steps: int = MAX_ST
     extra = {"max_tokens": max_tokens} if max_tokens else {}  # caps one reply, so a looping model ends it
     model = (NativeHistoryModel if native_history else StatusModel)(
         model_id=model_id,
-        api_base=cfg["url"],
+        api_base=backend_url(backend),
         api_key=cfg["key"],
         **extra,
     )
@@ -544,7 +544,7 @@ def build_text_model(model_id: str, backend: str = "ollama"):
     """The model for `--text`: no tools, no history marking, the same retries and status lines as an agent run."""
     cfg = BACKENDS[backend]
     max_tokens = env_max_tokens()
-    return StatusModel(model_id=model_id, api_base=cfg["url"], api_key=cfg["key"],
+    return StatusModel(model_id=model_id, api_base=backend_url(backend), api_key=cfg["key"],
                        **({"max_tokens": max_tokens} if max_tokens else {}))
 
 
@@ -634,6 +634,8 @@ def main() -> None:
     try:
         args.backend, args.model = choose(args.backend, args.model,
                                           interactive=args.prompt is None and sys.stdin.isatty())
+        for line in remote_warnings(args.backend):
+            print(f"[Warning] {line}", file=sys.stderr)
     except NoModel as exc:
         sys.exit(f"[Error] {exc}")
     max_steps = args.max_steps or int(os.environ.get("MAX_STEPS", MAX_STEPS))

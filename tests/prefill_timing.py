@@ -17,7 +17,7 @@ from pathlib import Path
 import requests
 
 sys.path.insert(0, str(Path(__file__).parent))
-from eval import BACKENDS, ensure_model, safe_name, unload_all  # noqa: E402
+from eval import BACKENDS, backend_url, ensure_model, safe_name, unload_all  # noqa: E402
 
 SYLLABLES = ["ka", "to", "mi", "re", "su", "lo", "ve", "na", "pi", "du", "xo", "ba", "len", "mar", "tin", "sor"]
 
@@ -45,7 +45,7 @@ def main() -> None:
     ap.add_argument("--no-load", "--no-lms", dest="no_load", action="store_true")
     args = ap.parse_args()
 
-    url = BACKENDS[args.backend]["url"] + "/chat/completions"
+    url = backend_url(args.backend) + "/chat/completions"
     ctx = None if args.no_load else ensure_model(args.model, args.ctx, args.backend)
     rng = random.Random(7)
     print(f"prefill {args.backend}: {args.model} | loaded context {ctx}")

@@ -31,7 +31,7 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).parent))
 import eval as ev  # noqa: E402
-from eval import BACKENDS, ensure_model, safe_name, unload_all  # noqa: E402
+from eval import BACKENDS, backend_url, ensure_model, safe_name, unload_all  # noqa: E402
 from prefill_timing import random_text  # noqa: E402
 
 ROOT = Path(__file__).parent.parent
@@ -134,7 +134,7 @@ def main() -> None:
     ap.add_argument("--no-load", action="store_true")
     args = ap.parse_args()
 
-    url = BACKENDS[args.backend]["url"] + "/chat/completions"
+    url = backend_url(args.backend) + "/chat/completions"
     ctx = None if args.no_load else ensure_model(args.model, args.ctx, args.backend)
     rng = random.Random(11)
     print(f"prefix cache {args.backend}: {args.model} | loaded context {ctx}")
