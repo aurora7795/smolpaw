@@ -1546,6 +1546,19 @@ def _size(n: int) -> str:
 LIST_DIR_MAX = 200
 
 
+def _entry_line(e: Path) -> str:
+    """One list_dir line. An entry that cannot be read is still listed: it must not hide the others (#180)."""
+    if e.is_dir():
+        try:
+            return f"{e.name}/  folder, {sum(1 for _ in e.iterdir())} items"
+        except OSError:
+            return f"{e.name}/  folder, contents not readable"
+    try:
+        return f"{e.name}  {_size(e.stat().st_size)}"
+    except OSError:
+        return f"{e.name}  {'broken link' if e.is_symlink() else 'not readable'}"
+
+
 @tool
 @_remember
 def list_dir(path: str = ".") -> str:
@@ -1563,12 +1576,7 @@ def list_dir(path: str = ".") -> str:
         return _declined()
     try:
         entries = sorted(p.iterdir(), key=lambda e: (not e.is_dir(), e.name.lower()))
-        lines = []
-        for e in entries[:LIST_DIR_MAX]:
-            if e.is_dir():
-                lines.append(f"{e.name}/  folder, {sum(1 for _ in e.iterdir())} items")
-            else:
-                lines.append(f"{e.name}  {_size(e.stat().st_size)}")
+        lines = [_entry_line(e) for e in entries[:LIST_DIR_MAX]]
     except OSError as exc:
         _log("list_dir", path=path, result=f"error ({type(exc).__name__})")
         return f"ERROR: {exc}{_missing_hint(path)}"

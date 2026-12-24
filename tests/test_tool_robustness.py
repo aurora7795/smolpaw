@@ -69,3 +69,23 @@ check("one that ignores the first signal is killed", not (g.WORKSPACE / "stubbor
 g.SHELL_TIMEOUT = 60
 g.CONFIRM = lambda desc: False
 
+# --- #180: one unreadable entry does not hide the rest ---
+(g.WORKSPACE / "gone").symlink_to("/no/such/place")
+(g.WORKSPACE / "private").mkdir()
+real_iterdir = Path.iterdir
+
+
+def _locked(self):
+    if self.name == "private":
+        raise PermissionError(13, "Permission denied")
+    return real_iterdir(self)
+
+
+Path.iterdir = _locked  # a chmod would not stop a test run as root
+listing = g.list_dir(".")
+Path.iterdir = real_iterdir
+check("a broken link is listed as one", "gone  broken link" in listing)
+check("an unreadable folder is listed as one", "private/  folder, contents not readable" in listing)
+check("the other entries are still there", "a.txt  6 B" in listing)
+check("a missing folder is still an error", g.list_dir("nope").startswith("ERROR"))
+
