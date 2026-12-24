@@ -249,6 +249,22 @@ say(False)
 asked.clear()
 check("an ordinary command still asks", g.ssh_run("box", "ls -la") == g.DECLINED and len(asked) == 1)
 
+# --- the preview in a write prompt keeps no part of a secret ---
+odd = 'invented"quoted"key-\u00e9-9876'
+os.environ["BT_KEY"] = odd
+g.NOTES.write_text(f"- svc: {service} | key_env=BT_KEY\n")
+old = g.WORKSPACE / "old.txt"
+leaks = 0
+for form in (odd, json.dumps(odd)[1:-1]):
+    for lead in [*range(g.PREVIEW_COLS - 40, g.PREVIEW_COLS + 1), *range(g.PREVIEW_READ - 60, g.PREVIEW_READ + 80)]:
+        for start_line in ("", "x" * (lead - 20) + "\n" if lead > 200 else ""):  # also at the start of a later line
+            old.write_text(start_line + "." * (lead - len(start_line)) + form + "\nmore\n" * 40, encoding="utf-8")
+            leaks += "invent" in g._replace_preview(old)
+check("no cut leaves part of a key in it", leaks == 0)
+old.write_text("first\nsecond\nthird\nfourth\n")
+check("an ordinary preview is unchanged", "| first\n| second\n| third\n--- new text" in g._replace_preview(old))
+old.unlink()
+
 print(f"\n{failed} failed")
 sys.exit(1 if failed else 0)
 

@@ -1817,14 +1817,15 @@ PREVIEW_LINES, PREVIEW_COLS, PREVIEW_READ = 3, 120, 2000  # what the write promp
 def _replace_preview(p: Path) -> str:
     """For the write prompt: size and first lines of an existing file, so the user sees what a write replaces (#71).
 
-    Empty for a path that is not an existing regular file. Reads at most PREVIEW_READ bytes; redacted like any other output.
+    Empty for a path that is not an existing regular file. Reads PREVIEW_READ bytes and a little more; redacted before it is cut.
     """
     try:
         if not p.is_file():
             return ""
         size = p.stat().st_size
+        spare = max((len(json.dumps(s)) for s in _secrets()), default=0)  # longest form a secret takes, in bytes
         with p.open("rb") as fh:
-            head = fh.read(PREVIEW_READ)
+            head = fh.read(PREVIEW_READ + spare)
     except OSError:
         return ""
     if not size:
@@ -1832,7 +1833,10 @@ def _replace_preview(p: Path) -> str:
     elif b"\0" in head:
         body = "(binary content)"
     else:
-        lines = [ln[:PREVIEW_COLS] for ln in head.decode("utf-8", "replace").splitlines()[:PREVIEW_LINES]]
+        text = _redact(head.decode("utf-8", "replace"))  # before any cut, so no part of a secret is left
+        if size > len(head) and spare:
+            text = text[:-spare]  # one that crosses the end of what was read is not recognised: leave that end out
+        lines = [ln[:PREVIEW_COLS] for ln in text.splitlines()[:PREVIEW_LINES]]
         body = "\n".join(f"| {ln}" for ln in lines)
     return _redact(f"Replaces an existing file ({size:,} bytes). It now starts:\n{body}\n--- new text ---\n")
 
