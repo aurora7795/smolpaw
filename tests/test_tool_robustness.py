@@ -165,8 +165,8 @@ check("notes, files, skills and memory are UTF-8 whatever the system's encoding"
 os.environ["RT_KEY"], os.environ["RT_SHORT"] = "a-long-enough-key", "short"
 os.environ.pop("RT_UNSET", None)
 for line, expect in {
-    "- home-assistant: http://ha:8123": "letters, digits and _",
-    "- nas-box: ssh me@nas | readonly=diag": "looks like a device",
+    "- home assistant: http://ha:8123 | get=ask": "letters, digits, _ and -",
+    "- nas.box: ssh me@nas | readonly=diag": "looks like a device",
     "- radarr: http://r:7878 |key_env=RT_KEY": "single spaces",
     "- radarr:  http://r:7878": "single spaces",
     "* radarr: http://r:7878": "single spaces",
@@ -178,7 +178,7 @@ for line, expect in {
 }.items():
     found = g.notes_problems("# notes\n" + line)
     check(f"{line!r} is reported", len(found) == 1 and expect in found[0] and "line 2" in found[0])
-for line in ("- radarr: http://r:7878 | key_env=RT_KEY | header=X-Api-Key", "- lamp: http://l | get=ask", "- nas: ssh me@nas | port=22",
+for line in ("- home-assistant: http://ha:8123", "- nas-box: ssh me@nas", "- radarr: http://r:7878 | key_env=RT_KEY | header=X-Api-Key", "- lamp: http://l | get=ask", "- nas: ssh me@nas | port=22",
              "- timezone: Europe/London", "- Radarr spec: https://example.com/openapi.json", "- docs: https://example.com for reference",
              "See https://example.com"):
     check(f"{line!r} is not", g.notes_problems(line) == [])

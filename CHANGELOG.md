@@ -51,6 +51,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - `tests/screen_model.py` prints and saves a speed estimate once a model has loaded (load time, first token of SmolPaw's first call, decode tok/s; one sample each), so models that fail the screen get speed figures too. It never affects pass or fail.
 
 ### Changed
+- Service and device names in `notes.md` can hold a hyphen, such as `home-assistant` ([#187](https://github.com/aurora7795/smolpaw/issues/187)).
 - `setup.sh` installs exact versions from the new `requirements.lock`, `requirements.txt` has upper bounds and lists `requests`, `urllib3` and `PyYAML`, and eval logs record the smolagents version ([#190](https://github.com/aurora7795/smolpaw/issues/190)).
 
 - SmolPaw no longer has a built-in model or backend, so a fresh download does not assume Gemma on Ollama. Without `--backend` and `--model` it reads `SMOLPAW_BACKEND` and `SMOLPAW_MODEL` from `.env`, else uses the only model the local servers list, else asks (terminal) or stops with the list (`-p`, `web.py`). If you relied on the old default, set the two lines in `.env`.

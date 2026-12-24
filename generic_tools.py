@@ -164,7 +164,7 @@ _log_file: Path | None = None
 
 # --- logging, secrets -------------------------------------------------------------
 
-SERVICE_LINE = re.compile(r"^- (\w+): (https?://\S+)((?: \| \w+=\S+)*)\s*$")
+SERVICE_LINE = re.compile(r"^- (\w[\w-]*): (https?://\S+)((?: \| \w+=\S+)*)\s*$")
 
 
 def services() -> dict[str, dict]:
@@ -796,7 +796,7 @@ def run_shell(command: str) -> str:
 
 # --- ssh devices ------------------------------------------------------------------
 
-DEVICE_LINE = re.compile(r"^- (\w+): ssh (?!-)([A-Za-z0-9._-]+)@(?!-)([A-Za-z0-9._:-]+)((?: \| \w+=\S+)*)\s*$")
+DEVICE_LINE = re.compile(r"^- (\w[\w-]*): ssh (?!-)([A-Za-z0-9._-]+)@(?!-)([A-Za-z0-9._:-]+)((?: \| \w+=\S+)*)\s*$")
 SSH_TIMEOUT = 60
 
 
@@ -855,7 +855,7 @@ def notes_problems(text: str | None = None) -> list[str]:
         if not (DEVICE_LINE if kind == "device" else SERVICE_LINE).match(line):
             # "- Radarr spec: https://..." is a noted address, not a service, unless it carries options
             if kind == "device" or re.search(r"\|\s*\w+\s*=", rest) or not (re.search(r"\s", name) or rest.strip()):
-                why = ("a name can hold only letters, digits and _" if not re.fullmatch(r"\w+", name) else
+                why = ("a name can hold only letters, digits, _ and -" if not re.fullmatch(r"\w[\w-]*", name) else
                        "the form is `- name: " + ("ssh user@host" if kind == "device" else "URL") +
                        " | option=value`, with single spaces")
                 found.append(f"{where} looks like a {kind} but is not read as one: {why}.")
@@ -1119,7 +1119,7 @@ def _vouched_urls() -> set[str]:
     """Noted addresses other than those declaring a `get=ask` service: the line naming a service does not vouch for it."""
     if not NOTES.exists():
         return set()
-    lines = [ln for ln in NOTES.read_text(encoding="utf-8").splitlines() if not re.match(r"^- \w+: https?://.* \| get=(?!free\b)", ln)]
+    lines = [ln for ln in NOTES.read_text(encoding="utf-8").splitlines() if not re.match(r"^- \w[\w-]*: https?://.* \| get=(?!free\b)", ln)]
     return {u.rstrip(".,;:)]>`'\"") for u in re.findall(r"https?://\S+", "\n".join(lines))}
 
 

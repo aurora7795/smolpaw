@@ -197,3 +197,9 @@ note.unlink()
 while_waiting(lambda: note.write_text("made meanwhile"))
 check("write_file does not overwrite a file that appeared", "changed while waiting" in g.write_file("note.txt", "new") and note.read_text() == "made meanwhile")
 
+# --- #187: a hyphen in a name ---
+g.NOTES.write_text("- home-hub: http://hub:8123 | get=ask\n- nas-box: ssh me@nas\n")
+check("a service and a device can have a hyphen in the name", list(g.services()) == ["home-hub"] and list(g.devices()) == ["nas-box"])
+check("get=ask holds for a hyphenated name, and its line does not vouch for the address",
+      g._get_asks("http://hub:8123/toggle") and "http://hub:8123" not in g._vouched_urls())
+
