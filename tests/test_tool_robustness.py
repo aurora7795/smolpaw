@@ -48,3 +48,24 @@ check("an unclosed button does not hide what follows the form",
 check("scripts in the head stay out", "var" not in g.html_to_text("<head><script>var a</script></head><p>x</p>"))
 check("a page with no text says so", "no readable text" in g.html_to_text("<html><head><title>App</title></head><body><script>x()</script></body></html>"))
 
+# --- #179: commands get nothing on stdin; #181: a timeout stops everything the command started ---
+code = ("import sys; sys.path.insert(0, sys.argv[1]); import generic_tools as g; g.CONFIRM = lambda d: True; "
+        "print(g.run_shell('cat') + g.run_shell('sh -c cat')); print('LEFT:' + sys.stdin.read())")
+r = subprocess.run([sys.executable, "-c", code, str(ROOT)], input="typed by the user\n", capture_output=True, text=True, cwd=tmp)
+check("a command does not take the user's input", r.stdout.rstrip().endswith("LEFT:typed by the user"))
+for cmd in ("cat", "grep hello", "head -n 5", "wc -l", "grep -i -m 2 hello", "cat -"):
+    check(f"{cmd!r} is told to name a file", "names no file" in g.run_shell(cmd))
+for cmd in ("cat a.txt", "grep hello a.txt", "head -n 5 a.txt", "grep -r hello", "grep -e hello a.txt", "wc -l a.txt", "ls"):
+    check(f"{cmd!r} still runs", "exit code 0" in g.run_shell(cmd))
+g.CONFIRM = lambda desc: True
+g.SHELL_TIMEOUT, g.KILL_GRACE = 0.5, 0.5
+began = time.monotonic()
+out = g.run_shell("(sleep 2; touch late.txt) | cat")
+check("a timed-out command returns promptly and says it was stopped", "was stopped" in out and time.monotonic() - began < 2)
+out = g.run_shell("(trap '' TERM; sleep 2; touch stubborn.txt) | cat")
+time.sleep(2.2)
+check("nothing it started carries on", not (g.WORKSPACE / "late.txt").exists())
+check("one that ignores the first signal is killed", not (g.WORKSPACE / "stubborn.txt").exists())
+g.SHELL_TIMEOUT = 60
+g.CONFIRM = lambda desc: False
+

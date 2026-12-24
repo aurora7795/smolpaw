@@ -10,7 +10,7 @@ safety rule lives here, not in the prompt, so the model cannot talk its way past
   - .env files can never be read or written
 """
 
-import unicodedata
+import contextlib
 import functools
 import hashlib
 import json
@@ -19,11 +19,13 @@ import platform
 import re
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import warnings
 from datetime import datetime
 from html.parser import HTMLParser
@@ -593,11 +595,43 @@ def _read_only_argv(cmd: str) -> list[str] | None:
 
 
 WINDOWS = platform.system() == "Windows"
+SHELL_TIMEOUT = 60  # seconds
 
 
 def _ps_quote(arg: str) -> str:
     """Quote one argument for PowerShell's single-quoted string syntax (double an embedded quote)."""
     return "'" + arg.replace("'", "''") + "'"
+
+
+KILL_GRACE = 2  # seconds between asking a timed-out command to stop and killing it
+
+
+def _run_limited(argv: list[str] | str, shell: bool = False, timeout: float | None = None) -> subprocess.CompletedProcess:
+    """Run a command in workspace/ with nothing on stdin, so it cannot take what the user types (#179). On a timeout
+    everything it started is stopped too, not only the first process (#181; on Windows only the first)."""
+    timeout = timeout or SHELL_TIMEOUT
+    if WINDOWS:
+        return subprocess.run(argv, shell=shell, cwd=WORKSPACE, capture_output=True, text=True, timeout=timeout,
+                              stdin=subprocess.DEVNULL)
+    proc = subprocess.Popen(argv, shell=shell, cwd=WORKSPACE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            stdin=subprocess.DEVNULL, start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except BaseException:  # a timeout, or Ctrl-C: the new session does not get the terminal's own
+        _stop_group(proc)
+        raise
+    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+
+def _stop_group(proc: subprocess.Popen) -> None:
+    """Stop a command and everything in its process group: SIGTERM, then SIGKILL for whatever is left."""
+    for sig, wait in ((signal.SIGTERM, KILL_GRACE), (signal.SIGKILL, KILL_GRACE)):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, sig)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(wait)
+    for pipe in (proc.stdout, proc.stderr):
+        pipe.close()
 
 
 def _run_argv(argv: list[str]) -> subprocess.CompletedProcess:
@@ -608,23 +642,38 @@ def _run_argv(argv: list[str]) -> subprocess.CompletedProcess:
         # it as a string literal instead of invoking it. shlex.join's POSIX quoting ('"'"') is also
         # not how PowerShell escapes an embedded quote, so arguments are quoted PowerShell-style.
         command = argv[0] + "".join(" " + _ps_quote(a) for a in argv[1:])
-        return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
-                              cwd=WORKSPACE, capture_output=True, text=True, timeout=60)
-    return subprocess.run(argv, cwd=WORKSPACE, capture_output=True, text=True, timeout=60)
+        return _run_limited(["powershell", "-NoProfile", "-NonInteractive", "-Command", command])
+    return _run_limited(argv)
+
+
+def _needs_file(argv: list[str]) -> bool:
+    """Whether a read-only command names no file, so it would read stdin, which is empty here (#179)."""
+    plain, value_next = [], False
+    for a in argv[1:]:
+        if value_next:
+            value_next = False
+        elif a.startswith("-") and a != "-":
+            value_next = a in {"head": {"-n", "-c"}, "grep": {"-A", "-B", "-C", "-m"}}.get(argv[0], set())
+        else:
+            plain.append(a)
+    if argv[0] == "grep":
+        flags = [a for a in argv[1:] if a.startswith("-")]
+        if any(a == "--recursive" or (not a.startswith("--") and set("rR") & set(a)) for a in flags):
+            return False
+        return len(plain) < (1 if any(a.startswith(("-e", "--regexp")) for a in flags) else 2) or "-" in plain[1:]
+    return argv[0] in {"cat", "head", "wc"} and (not plain or "-" in plain)
 
 
 def _run_shell_string(command: str) -> subprocess.CompletedProcess:
     """Run an already-approved command line. PowerShell on Windows: shell=True there means cmd.exe,
     which does not understand ls/cat either (those are PowerShell aliases, not cmd.exe built-ins)."""
     if WINDOWS:
-        return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
-                              cwd=WORKSPACE, capture_output=True, text=True, timeout=60)
+        return _run_limited(["powershell", "-NoProfile", "-NonInteractive", "-Command", command])
     # pipefail so a failing first stage of a pipe is not hidden by the last stage's exit 0 (#49)
     bash = shutil.which("bash")
     if bash:
-        return subprocess.run([bash, "-c", "set -o pipefail; " + command], cwd=WORKSPACE,
-                              capture_output=True, text=True, timeout=60)
-    return subprocess.run(command, shell=True, cwd=WORKSPACE, capture_output=True, text=True, timeout=60)
+        return _run_limited([bash, "-c", "set -o pipefail; " + command])
+    return _run_limited(command, shell=True)
 
 
 @tool
@@ -637,6 +686,8 @@ def run_shell(command: str) -> str:
     """
     WORKSPACE.mkdir(exist_ok=True)
     argv = _read_only_argv(command)
+    if argv and _needs_file(argv):
+        return f"ERROR: this {argv[0]} command names no file, so it has nothing to read. Add the file, e.g. `{argv[0]} ... notes.txt`."
     if argv:
         proc = lambda: _run_argv(argv)  # noqa: E731
     else:
@@ -648,7 +699,7 @@ def run_shell(command: str) -> str:
     except subprocess.TimeoutExpired:
         if not argv:
             ACTIONS.append(f"shell timed out, outcome unknown: {command}")
-        return "ERROR: command timed out after 60s. If it changes anything, its outcome is unknown."
+        return f"ERROR: command timed out after {SHELL_TIMEOUT}s and was stopped. If it changes anything, its outcome is unknown."
     except OSError as exc:
         # e.g. the command does not exist on this platform (#33): report cleanly, do not crash the tool call.
         if not argv:
