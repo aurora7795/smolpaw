@@ -45,6 +45,7 @@ import generic_tools as g  # noqa: E402
 from agent import BACKENDS, NO_ANSWER, build_agent, load_env, repeat_tail, step_trace  # noqa: E402
 import model_status  # noqa: E402
 from model_choice import backend_url  # noqa: E402
+import smolagents  # noqa: E402
 from smolagents.memory import ActionStep  # noqa: E402
 from smolagents.utils import AgentMaxStepsError, AgentParsingError  # noqa: E402
 from tests import fake_radarr, housekeeping_fixture, linux_fixture, probe_fixture, readonly_fixture, real_radarr, toplist_fixture, tracking_fixture  # noqa: E402

@@ -185,3 +185,6 @@ for line in ("- radarr: http://r:7878 | key_env=RT_KEY | header=X-Api-Key", "- l
 check("the example notes have only the keys left to set",
       all("is not set" in p for p in g.notes_problems((ROOT / "notes.example.md").read_text(encoding="utf-8"))))
 
+
+print(f"\n{failed} failed")
+sys.exit(1 if failed else 0)
