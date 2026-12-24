@@ -272,6 +272,41 @@ for name in (".ENV", ".Env.local", ".e\u200cnv", ".\u2060env", ".SSH/id", ".\u01
 check("listing .ssh under another spelling is blocked", g.list_dir(".\u017f\u017fh").startswith("BLOCKED"))
 check("an ordinary name is not", not g._is_secret_file(Path("/w/environment.txt")) and not g._is_secret_file(Path("/w/ssh/notes.txt")))
 
+# --- the Radarr baseline's key stays with Radarr ---
+import builtins  # noqa: E402
+
+import radarr_tools  # noqa: E402
+
+
+class Radarr(Service):
+    redirect_all = True
+
+    def do_GET(self) -> None:
+        if Radarr.redirect_all:
+            return self._reply(302, location=f"{other}/stolen")
+        if "lookup" in self.path:
+            return self._reply(200, b'[{"title": "Film", "year": 2000, "tmdbId": 1}]')
+        self._reply(200, b'[{"id": 1, "name": "HD", "path": "/films"}]')
+
+    def do_POST(self) -> None:
+        self._reply(302, location=f"{other}/stolen")
+
+
+os.environ.update(RADARR_URL=start(Radarr), RADARR_API_KEY=KEY, RADARR_DRY_RUN="0")
+elsewhere.clear()
+try:
+    radarr_tools.get_queue()
+    said = ""
+except Exception as exc:  # noqa: BLE001 - smolagents may wrap it
+    said = str(exc)
+check("a redirected read is an error that says what to do", "RADARR_URL" in said)
+Radarr.redirect_all = False
+real_input, builtins.input = builtins.input, lambda prompt="": "y"
+out = radarr_tools.add_movie(1, 1, "/films")
+builtins.input = real_input
+check("a redirected add is not reported as added", out.startswith("NOT ADDED") and radarr_tools.LAST_ACTION == out)
+check("the key went nowhere else", elsewhere == [])
+
 print(f"\n{failed} failed")
 sys.exit(1 if failed else 0)
 

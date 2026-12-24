@@ -61,6 +61,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - Durations of a minute or more are shown as hours, minutes and seconds (`2m 05s`, `1h 02m 03s`) in the web page's working line, Recent runs and timeout lines, the terminal's waiting counter and step footer, and exported findings.
 
 ### Security
+- The Radarr baseline tools (`--tools radarr`) no longer follow redirects, which took the API key along. A redirected add is reported as not added. If your `RADARR_URL` relies on a redirect, set it to the final address.
 - `.env` and `.ssh` are also blocked under spellings a Mac's file system can treat as the same name, such as a long s or an invisible character.
 - The preview of the old file in a write prompt could show the first part of a key that crossed its cut. It is now masked before it is cut.
 - `ssh_run` refuses a command that starts with `-`. The local `ssh` reads options after the host as well, so an approved "command" such as `-oProxyCommand=...` would have run on this machine instead of the device.
