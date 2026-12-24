@@ -145,9 +145,9 @@ check("nor after a PUT", "was redirected" in outcome("PUT", "/moved"))
 check("nor after a DELETE", "was redirected" in outcome("DELETE", "/moved"))
 Service.location = "/items/1"
 check("an ordinary new item is still verified, with the key", "fields match" in outcome("POST", "/items") and Service.seen[-1] == ("/items/1", KEY))
-Service.location = "/items/2"
+Service.location = "/items/other"
 check("a reply sharing no field is not called a match", outcome("POST", "/items").endswith("(verified: now exists)"))
-check("nor after a PUT", outcome("PUT", "/items/2").endswith("(verified: still exists)"))
+check("nor after a PUT", outcome("PUT", "/items/other").endswith("(verified: still exists)"))
 g.UNATTENDED = g.UNATTENDED_WEB = True
 for call in (lambda: g.http_request("GET", f"{service}/moved"), lambda: g.fetch_page(f"{service}/moved")):
     call()
