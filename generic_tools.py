@@ -500,9 +500,14 @@ def _in_scope(path: str) -> bool:
     return any(p.is_relative_to(base.resolve()) for base in (WORKSPACE, SKILLS))
 
 
+def _plain_name(name: str) -> str:
+    """A file name as a Mac's file system may compare it: without regard to case (which makes the long s of ".\u017f\u017fh"
+    an s) or, on older disks, to invisible characters."""
+    return "".join(c for c in name if unicodedata.category(c) != "Cf").casefold()
+
+
 def _is_secret_file(path: Path) -> bool:
-    # lower(): on a Mac's usual file system .ENV is the same file as .env
-    return path.name.lower().startswith(".env") or ".ssh" in (part.lower() for part in path.parts)
+    return _plain_name(path.name).startswith(".env") or ".ssh" in map(_plain_name, path.parts)
 
 
 # --- undo / reversible writes -----------------------------------------------------
@@ -1774,7 +1779,7 @@ def list_dir(path: str = ".") -> str:
         path: Folder path, e.g. "." or "../skills".
     """
     p = _resolve(path)
-    if ".ssh" in (part.lower() for part in p.parts):
+    if ".ssh" in map(_plain_name, p.parts):
         _log("list_dir", path=path, result="blocked (secrets folder)")
         return "BLOCKED: this folder holds secrets and cannot be listed."
     if not _in_scope(path) and not _approved(f"List folder outside workspace/:\n  {_visible(str(p), one_line=True)}"):

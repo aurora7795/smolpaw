@@ -265,6 +265,13 @@ old.write_text("first\nsecond\nthird\nfourth\n")
 check("an ordinary preview is unchanged", "| first\n| second\n| third\n--- new text" in g._replace_preview(old))
 old.unlink()
 
+# --- other spellings of .env and .ssh that a Mac can take for the same file ---
+for name in (".ENV", ".Env.local", ".e\u200cnv", ".\u2060env", ".SSH/id", ".\u017f\u017fh/id", ".s\u200dsh/id"):
+    check(f"{name.encode('unicode_escape').decode()} is blocked", g.read_file(name).startswith("BLOCKED") and g.write_file(name, "x").startswith("BLOCKED"))
+    check(f"{name.encode('unicode_escape').decode()} does not run free in a shell command", g._read_only_argv(f"cat '{name}'") is None)
+check("listing .ssh under another spelling is blocked", g.list_dir(".\u017f\u017fh").startswith("BLOCKED"))
+check("an ordinary name is not", not g._is_secret_file(Path("/w/environment.txt")) and not g._is_secret_file(Path("/w/ssh/notes.txt")))
+
 print(f"\n{failed} failed")
 sys.exit(1 if failed else 0)
 

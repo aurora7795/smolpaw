@@ -61,6 +61,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - Durations of a minute or more are shown as hours, minutes and seconds (`2m 05s`, `1h 02m 03s`) in the web page's working line, Recent runs and timeout lines, the terminal's waiting counter and step footer, and exported findings.
 
 ### Security
+- `.env` and `.ssh` are also blocked under spellings a Mac's file system can treat as the same name, such as a long s or an invisible character.
 - The preview of the old file in a write prompt could show the first part of a key that crossed its cut. It is now masked before it is cut.
 - `ssh_run` refuses a command that starts with `-`. The local `ssh` reads options after the host as well, so an approved "command" such as `-oProxyCommand=...` would have run on this machine instead of the device.
 - Windows: a read-only command could carry text that PowerShell runs as a second command, or name `env:` to print environment variables, with no prompt. Only plain file names and text pass now; wildcards and `:` ask. Checked in the filter, not on a Windows machine. A control character in a command asks on every system.
