@@ -147,3 +147,17 @@ check("a compressed reply that trickles in is read whole", out == 'HTTP 200\n{"z
 g.CONFIRM = lambda desc: False
 site.shutdown()
 
+# --- #186: log names and encodings ---
+g._log_file = None
+first, second = g.start_log("gemma4:e4b", "one"), g.start_log("gemma4:e4b", "two")
+check("a log name has no character Windows refuses", ":" not in first.name and first.name.endswith("-gemma4_e4b.jsonl"))
+check("two runs in one second get a log each, in order", first != second and sorted([second.name, first.name])[0] == first.name)
+check("the model's real name is kept inside the log", json.loads(first.read_text(encoding="utf-8").splitlines()[0])["model"] == "gemma4:e4b")
+code = ("import sys, tempfile; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import generic_tools as g; t = Path(tempfile.mkdtemp()); "
+        "g.WORKSPACE = g.SKILLS = t; g.NOTES, g.MEMORY = t / 'notes.md', t / 'memory.md'; g.CONFIRM = lambda d: True; word = chr(0x65e5) + chr(0xe9); "
+        "g.NOTES.write_bytes(word.encode()); g.write_file('a.txt', word); g.write_skill('s', word); g.remember(word); "
+        "print(word in g.build_instructions() and g.read_file('a.txt') == word and word in g.read_skill('s') and word in g.recall())")
+env = {**os.environ, "LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}  # an ASCII locale stands in for cp1252
+r = subprocess.run([sys.executable, "-c", code, str(ROOT)], capture_output=True, text=True, cwd=tmp, env=env)
+check("notes, files, skills and memory are UTF-8 whatever the system's encoding", r.stdout.strip() == "True")
+

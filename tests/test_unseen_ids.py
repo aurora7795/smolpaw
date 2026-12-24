@@ -145,7 +145,7 @@ g.NOTES.write_text("Radarr profile id 8.\n")
 g.start_log("test-model", "go")
 check("start_log seeds notes.md", g.http_request("POST", f"{BASE}/x", '{"qualityProfileId": 8}') == g.DECLINED)
 g.http_request("POST", f"{BASE}/x", '{"qualityProfileId": 12345}')
-log = next(g.LOG_DIR.glob("*.jsonl")).read_text() if g.LOG_DIR.exists() else ""
+log = "".join(f.read_text() for f in g.LOG_DIR.glob("*.jsonl"))
 check("a refusal is logged with the id fields", '"kind": "unseen_id"' in log and "qualityProfileId" in log)
 
 srv.shutdown()

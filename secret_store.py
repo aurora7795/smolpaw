@@ -45,7 +45,7 @@ def _split(text: str) -> tuple[list[str], dict[str, str], list[str]]:
 
 def _read() -> tuple[list[str], dict[str, str], list[str]]:
     try:
-        return _split(PATH.read_text())
+        return _split(PATH.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return [], {}, []
 
@@ -58,7 +58,7 @@ def _write(before: list[str], pairs: dict[str, str], after: list[str]) -> None:
     parts = (before + [""] if before and block else before) + block + (([""] if block and after else []) + after)
     fd, tmp = tempfile.mkstemp(dir=PATH.parent, prefix=".env.")
     try:
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write("\n".join(parts) + "\n")
         os.chmod(tmp, 0o600)
         os.replace(tmp, PATH)

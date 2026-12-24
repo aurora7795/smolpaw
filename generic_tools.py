@@ -146,7 +146,7 @@ def services() -> dict[str, dict]:
     found = {}
     if not NOTES.exists():
         return found
-    for line in NOTES.read_text().splitlines():
+    for line in NOTES.read_text(encoding="utf-8").splitlines():
         m = re.match(r"^- (\w+): (https?://\S+)((?: \| \w+=\S+)*)\s*$", line)
         if not m:
             continue
@@ -252,8 +252,17 @@ def _show(label: str, text: str) -> None:
 def _log(kind: str, **fields) -> None:
     if _log_file:
         entry = {"t": datetime.now().isoformat(timespec="seconds"), "kind": kind, **fields}
-        with _log_file.open("a") as f:
+        with _log_file.open("a", encoding="utf-8") as f:
             f.write(_redact(json.dumps(entry, default=str)) + "\n")
+
+
+def _new_log_path(model: str) -> Path:
+    """A log name no run has used: ':' (Ollama tags) and other characters Windows refuses become '_' (#186)."""
+    stem = f"{datetime.now():%Y%m%d-%H%M%S}-{re.sub(r'[^A-Za-z0-9._-]', '_', model)}"
+    path, n = LOG_DIR / f"{stem}.jsonl", 2
+    while path.exists():  # another run of this model in the same second; "_" sorts after ".", which keeps the order
+        path, n = LOG_DIR / f"{stem}_{n}.jsonl", n + 1
+    return path
 
 
 def start_log(model: str, prompt: str, thread: str | None = None, schedule: str | None = None,
@@ -263,7 +272,7 @@ def start_log(model: str, prompt: str, thread: str | None = None, schedule: str 
     reset_search_count()
     reset_seen(prompt, context, build_instructions())
     LOG_DIR.mkdir(exist_ok=True)
-    _log_file = LOG_DIR / f"{datetime.now():%Y%m%d-%H%M%S}-{model.replace('/', '_')}.jsonl"
+    _log_file = _new_log_path(model)
     _log("start", model=model, prompt=prompt, **({"thread": thread} if thread else {}),
          **({"schedule": schedule} if schedule else {}), **({"backend": backend} if backend else {}))
     return _log_file
@@ -730,7 +739,7 @@ def devices() -> dict[str, dict]:
     found = {}
     if not NOTES.exists():
         return found
-    for line in NOTES.read_text().splitlines():
+    for line in NOTES.read_text(encoding="utf-8").splitlines():
         m = DEVICE_LINE.match(line)
         if not m:
             continue
@@ -996,7 +1005,7 @@ def _vouched_urls() -> set[str]:
     """Noted addresses other than those declaring a `get=ask` service: the line naming a service does not vouch for it."""
     if not NOTES.exists():
         return set()
-    lines = [ln for ln in NOTES.read_text().splitlines() if not re.match(r"^- \w+: https?://.* \| get=(?!free\b)", ln)]
+    lines = [ln for ln in NOTES.read_text(encoding="utf-8").splitlines() if not re.match(r"^- \w+: https?://.* \| get=(?!free\b)", ln)]
     return {u.rstrip(".,;:)]>`'\"") for u in re.findall(r"https?://\S+", "\n".join(lines))}
 
 
@@ -1013,7 +1022,7 @@ def _noted_urls() -> set[str]:
     """Every full address written anywhere in notes.md, without the punctuation of the sentence around it."""
     if not NOTES.exists():
         return set()
-    return {u.rstrip(".,;:)]>`'\"") for u in re.findall(r"https?://\S+", NOTES.read_text())}
+    return {u.rstrip(".,;:)]>`'\"") for u in re.findall(r"https?://\S+", NOTES.read_text(encoding="utf-8"))}
 
 
 def _web_declined(desc: str, url: str = "", body: bool = False) -> bool:
@@ -1576,7 +1585,7 @@ def read_file(path: str, offset: int = 0) -> str:
         _log("read_file", path=path, result="declined")
         return _declined()
     try:
-        content = p.read_text()
+        content = p.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         _log("read_file", path=path, result=f"error ({type(exc).__name__})")
         return f"ERROR: {exc}{_missing_hint(path)}"
@@ -1684,7 +1693,7 @@ def write_file(path: str, text: str) -> str:
     saved_undo, undo_reason = _save_undo(p)
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text)
+        p.write_text(text, encoding="utf-8")
     except OSError as exc:
         _log("write_file", path=path, chars=len(text), result=f"error ({type(exc).__name__})")
         ACTIONS.append(f"write failed: {p}")
@@ -1805,7 +1814,7 @@ def list_skills() -> str:
     _log("list_skills", result=f"{len(files)} skills")
     if not files:
         return "No skills saved yet."
-    return _redact("\n".join(f"{f.stem}: {(f.read_text().splitlines() or [''])[0].lstrip('# ')}" for f in files))
+    return _redact("\n".join(f"{f.stem}: {(f.read_text(encoding='utf-8').splitlines() or [''])[0].lstrip('# ')}" for f in files))
 
 
 @tool
@@ -1820,7 +1829,7 @@ def read_skill(name: str) -> str:
         _log("read_skill", name=name, result="not found")
         return "No such skill. Call list_skills."
     try:
-        content = p.read_text()
+        content = p.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         _log("read_skill", name=name, result=f"error ({type(exc).__name__})")
         raise
@@ -1849,7 +1858,7 @@ def write_skill(name: str, text: str) -> str:
     saved_undo, undo_reason = _save_undo(p)
     try:
         SKILLS.mkdir(exist_ok=True)
-        p.write_text(_redact(text))
+        p.write_text(_redact(text), encoding="utf-8")
     except OSError as exc:
         _log("write_skill", name=name, chars=len(text), result=f"error ({type(exc).__name__})")
         raise
@@ -1884,14 +1893,14 @@ def remember(fact: str) -> str:
     entry = clean_fact if clean_fact.startswith("- ") else f"- {clean_fact}"
     try:
         if MEMORY.exists():
-            text = MEMORY.read_text()
+            text = MEMORY.read_text(encoding="utf-8")
             if text and not text.endswith("\n"):
                 text += "\n"
             text += entry + "\n"
         else:
             text = f"# Memory\n\n{entry}\n"
         MEMORY.parent.mkdir(parents=True, exist_ok=True)
-        MEMORY.write_text(text)
+        MEMORY.write_text(text, encoding="utf-8")
     except OSError as exc:
         ACTIONS.append(f"remember failed: {clean_fact}")
         return f"ERROR: could not save memory ({exc})"
@@ -1912,7 +1921,7 @@ def recall(query: str = "") -> str:
         _log("recall", query=query, hits=0, result="no memory file")
         return "No memories saved yet."
     try:
-        raw = MEMORY.read_text().strip()
+        raw = MEMORY.read_text(encoding="utf-8").strip()
     except OSError as exc:
         _log("recall", query=query, hits=0, result=f"error ({type(exc).__name__})")
         return f"ERROR: {exc}"
@@ -2020,10 +2029,10 @@ def _skill_list_line(listed: list[tuple[str, str]]) -> str:
 
 def instruction_sections() -> list[tuple[str, str]]:
     """SmolPaw's part of the system prompt as (name, text) sections, in order (the prompt budget test sizes each)."""
-    notes = NOTES.read_text() if NOTES.exists() else "(no notes.md found)"
+    notes = NOTES.read_text(encoding="utf-8") if NOTES.exists() else "(no notes.md found)"
     inline, listed = [], []
     for f in sorted(SKILLS.glob("*.md")) if SKILLS.exists() else []:
-        text = f.read_text()
+        text = f.read_text(encoding="utf-8")
         (inline if len(text) <= INLINE_SKILL_MAX else listed).append((f.stem, text))
     parts = [("guidance", GUIDANCE), ("home folder", f"Home folder: {Path.home()}. Shell commands start in workspace/. File tools take paths relative to workspace/; you can reach the home folder, e.g. Downloads, by full path or ~ (the user is asked first)."), ("notes.md", f"--- notes.md ---\n{notes}")]
     parts += [(f"skill: {name}", f"--- skill: {name} ---\n{text}") for name, text in inline]

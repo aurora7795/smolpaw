@@ -299,7 +299,7 @@ def load_env(path: str = ".env") -> None:
     p = Path(__file__).parent / path
     if not p.exists():
         return
-    for line in p.read_text().splitlines():
+    for line in p.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
             k, v = line.split("=", 1)
@@ -348,7 +348,7 @@ def prompt_templates_for(style: str) -> dict | None:
         return None
     import yaml
     from importlib.resources import files
-    templates = yaml.safe_load(files("smolagents.prompts").joinpath("toolcalling_agent.yaml").read_text())
+    templates = yaml.safe_load(files("smolagents.prompts").joinpath("toolcalling_agent.yaml").read_text(encoding="utf-8"))
     templates["system_prompt"] = COMPACT_FINAL_SYSTEM_PROMPT if style == "compact-final" else COMPACT_SYSTEM_PROMPT
     return templates
 

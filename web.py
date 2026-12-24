@@ -159,7 +159,7 @@ def build_context(history: list[tuple[str, str]]) -> str:
 def _log_start(path: Path) -> dict:
     """The first (start) entry of a run log, or {}."""
     try:
-        with path.open() as fh:
+        with path.open(encoding="utf-8") as fh:
             e = json.loads(fh.readline())
         return e if isinstance(e, dict) and e.get("kind") == "start" else {}
     except (OSError, json.JSONDecodeError, UnicodeDecodeError):
@@ -237,7 +237,7 @@ def _load_deferred_approvals() -> list[dict]:
         if not f.is_file():
             continue
         try:
-            entries = [json.loads(raw) for raw in f.read_text().splitlines() if raw.strip()]
+            entries = [json.loads(raw) for raw in f.read_text(encoding="utf-8").splitlines() if raw.strip()]
         except (OSError, json.JSONDecodeError, UnicodeDecodeError):
             continue
         if not entries:
@@ -428,7 +428,7 @@ class Session:
             if summary:
                 try:
                     sidecar = log_file.with_name(f"{log_file.stem}.summary.txt")
-                    sidecar.write_text(summary)
+                    sidecar.write_text(summary, encoding="utf-8")
                 except OSError:
                     pass
         finally:
@@ -531,7 +531,7 @@ class Session:
             try:
                 g.LOG_DIR.mkdir(exist_ok=True)
                 sidecar = g.LOG_DIR / f"{id}.handled.txt"
-                sidecar.write_text("handled\n")
+                sidecar.write_text("handled\n", encoding="utf-8")
             except OSError:
                 pass
             return True
@@ -646,7 +646,7 @@ def feed(log_path: Path | None = None) -> list[str]:
     if not target or not target.exists():
         return []
     try:
-        raw_lines = target.read_text().splitlines()
+        raw_lines = target.read_text(encoding="utf-8").splitlines()
     except OSError:
         return []
     lines = []
@@ -704,7 +704,7 @@ def _run_summary(path: Path | None) -> str | None:
     if not path or not path.exists():
         return None
     try:
-        raw_lines = path.read_text().splitlines()
+        raw_lines = path.read_text(encoding="utf-8").splitlines()
     except OSError:
         return None
     entries = []
@@ -742,7 +742,7 @@ def _run_summary(path: Path | None) -> str | None:
 def _run_title(path: Path) -> str:
     """First sentence of the run's prompt, clipped to 80 characters, or '' if unavailable."""
     try:
-        with path.open() as fh:
+        with path.open(encoding="utf-8") as fh:
             for raw in fh:
                 try:
                     e = json.loads(raw)
@@ -764,7 +764,7 @@ def _run_title_for(f: Path) -> str:
     sidecar = f.with_name(f"{f.stem}.summary.txt")
     if sidecar.exists():
         try:
-            txt = g.redact_pasted_secrets(g._redact(sidecar.read_text().strip()))[:100]
+            txt = g.redact_pasted_secrets(g._redact(sidecar.read_text(encoding="utf-8").strip()))[:100]
             if txt:
                 return txt
         except OSError:
@@ -809,7 +809,7 @@ def _list_runs() -> list[dict]:
 def _run_detail(path: Path) -> dict | None:
     """What a past run asked and answered, for the page's chat view; logs are already redacted."""
     try:
-        entries = [json.loads(raw) for raw in path.read_text().splitlines() if raw.strip()]
+        entries = [json.loads(raw) for raw in path.read_text(encoding="utf-8").splitlines() if raw.strip()]
     except (OSError, json.JSONDecodeError, UnicodeDecodeError):
         return None
     start = next((e for e in entries if e.get("kind") == "start"), None)
@@ -832,7 +832,7 @@ def _files_payload() -> dict:
     def read_safe(p: Path) -> str:
         try:
             if p.exists() and p.is_file():
-                return g._clip(g._redact(p.read_text()))
+                return g._clip(g._redact(p.read_text(encoding="utf-8")))
         except OSError:
             pass
         return ""
@@ -843,7 +843,7 @@ def _files_payload() -> dict:
             for f in sorted(g.SKILLS.glob("*.md")):
                 if f.is_file():
                     try:
-                        skills.append({"name": f.stem, "text": g._clip(g._redact(f.read_text()))})
+                        skills.append({"name": f.stem, "text": g._clip(g._redact(f.read_text(encoding="utf-8")))})
                     except OSError:
                         continue
     except OSError:
