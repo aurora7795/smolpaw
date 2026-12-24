@@ -1772,6 +1772,21 @@ def list_dir(path: str = ".") -> str:
     return result
 
 
+CHANGED = "ERROR: {} changed while waiting for approval, so nothing was written. Read it again and send the change again."
+
+
+def _state(p: Path) -> str | None:
+    """What a file holds now, as a digest; None if there is no readable file (#184)."""
+    try:
+        with p.open("rb") as fh:
+            digest = hashlib.sha256()
+            while block := fh.read(1_000_000):
+                digest.update(block)
+            return digest.hexdigest()
+    except OSError:
+        return None
+
+
 PREVIEW_LINES, PREVIEW_COLS, PREVIEW_READ = 3, 120, 2000  # what the write prompt shows of the file being replaced (#71)
 
 
@@ -1811,9 +1826,14 @@ def write_file(path: str, text: str) -> str:
         _log("write_file", path=path, chars=len(text), result="blocked (secrets file)")
         return "BLOCKED: secrets files cannot be written."
     where = "" if _in_scope(path) else "  (OUTSIDE workspace/)"
+    before = _state(p) if p.is_file() else None
     if not _approved(f"Write {len(text)} chars to {_visible(str(p), one_line=True)}{where}:\n{_replace_preview(p)}{text}"):
         _log("write_file", path=path, chars=len(text), result="declined")
         return _declined()
+    if (_state(p) if p.is_file() else None) != before:
+        _log("write_file", path=path, chars=len(text), result="refused (changed during the prompt)")
+        ACTIONS.append(f"not written, it changed during the prompt: {p}")
+        return CHANGED.format(path)
     saved_undo, undo_reason = _save_undo(p)
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -1898,6 +1918,10 @@ def edit_file(path: str, old: str, new: str) -> str:
     if not _approved(f"Edit {_visible(str(p), one_line=True)}: replace {len(old)} chars with {len(new)}\n- {old}\n+ {new}"):
         _log("edit_file", path=path, result="declined")
         return _declined()
+    if _state(p) != hashlib.sha256(before.encode()).hexdigest():
+        _log("edit_file", path=path, result="refused (changed during the prompt)")
+        ACTIONS.append(f"not edited, it changed during the prompt: {p}")
+        return CHANGED.format(path)
     saved_undo, undo_reason = _save_undo(p)
     try:
         p.write_bytes(after.encode())

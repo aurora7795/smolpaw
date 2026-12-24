@@ -174,3 +174,26 @@ g.NOTES.write_text(f"- svc: {service} | key_env=BT_KEY\n- bad: {failing}\n")
 check("an error page shows the model no part of a key", "invented" not in g.fetch_page(f"{failing}/x"))
 g._log_file = None
 
+# --- #184: a file that changes while the prompt waits ---
+note = g.WORKSPACE / "note.txt"
+
+
+def while_waiting(action) -> None:
+    g.CONFIRM = lambda desc: (action(), True)[1]
+
+
+for name, call in {"edit_file": lambda: g.edit_file("note.txt", "one", "1"), "write_file": lambda: g.write_file("note.txt", "new")}.items():
+    note.write_text("one\n")
+    while_waiting(lambda: note.write_text("one\nadded meanwhile\n"))
+    out = call()
+    check(f"{name} does not overwrite a change made during its prompt", "changed while waiting" in out and "added meanwhile" in note.read_text())
+    note.write_text("one\n")
+    while_waiting(note.unlink)
+    check(f"{name} notices the file was removed", "changed while waiting" in call() and not note.exists())
+    note.write_text("one\n")
+    while_waiting(lambda: None)
+    check(f"{name} works when nothing changed", call().startswith("SUCCESS"))
+note.unlink()
+while_waiting(lambda: note.write_text("made meanwhile"))
+check("write_file does not overwrite a file that appeared", "changed while waiting" in g.write_file("note.txt", "new") and note.read_text() == "made meanwhile")
+

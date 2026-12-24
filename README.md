@@ -258,6 +258,8 @@ To restore a file by hand, copy the saved file from `.undo/` back to its origina
 
 When `write_file` would replace an existing file, the `[y/N]` prompt also shows what is being replaced: the old file's size and its first three lines (each cut to 120 characters, redacted), under the usual first line and above the new text. A new file's prompt is unchanged. A binary or empty old file is described instead of shown.
 
+If the file changes while its prompt waits, `write_file` and `edit_file` write nothing and tell the model to read it again.
+
 This safety net is not a replacement for the `[y/N]` prompt: always review proposed writes before approving them.
 
 ## Tools
