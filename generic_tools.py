@@ -53,7 +53,30 @@ UNDO_MAX_BYTES = 1_000_000
 UNDO_KEEP = 10
 
 READ_ONLY_CMDS = {"ls", "cat", "head", "grep", "find", "wc", "stat", "file"}
-FIND_UNSAFE = {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprintf"}
+# The options each may have to run without asking (#176). Anything else asks, so an option that takes a path, writes a
+# file or follows links (`file -f`, `wc --files0-from`, `find -fprint0`, `grep -f`) cannot get past the path checks.
+# "flags" are letters that can be combined, "valued" are letters that take a value, "long" are whole --names.
+OPTIONS: dict[str, dict] = {
+    "ls": {"flags": "aAbBcCdFghGiklmnopqQrRsStTuUvwxX1", "long": {"--all", "--almost-all", "--human-readable", "--recursive",
+           "--reverse", "--size", "--directory", "--full-time", "--sort", "--time", "--time-style", "--color"}},
+    "cat": {"flags": "AbeEnstTuv", "long": {"--number", "--show-all"}},
+    "head": {"flags": "qv", "valued": "nc", "long": {"--lines", "--bytes", "--quiet"}},
+    "grep": {"flags": "EFGPivwxclLoqsnHhrRabZzIUy", "valued": "eABCm",
+             "long": {"--recursive", "--ignore-case", "--line-number", "--count", "--invert-match", "--word-regexp",
+                      "--files-with-matches", "--files-without-match", "--only-matching", "--extended-regexp",
+                      "--fixed-strings", "--perl-regexp", "--with-filename", "--no-filename", "--no-messages", "--text",
+                      "--include", "--exclude", "--exclude-dir", "--color", "--regexp", "--max-count", "--context",
+                      "--after-context", "--before-context"}},
+    "wc": {"flags": "cmlLw", "long": {"--lines", "--words", "--bytes", "--chars", "--max-line-length"}},
+    "stat": {"flags": "Llnqrstx", "valued": "fc", "long": {"--format", "--printf", "--terse"}},
+    "file": {"flags": "bhiIkLN", "long": {"--brief", "--mime", "--mime-type", "--mime-encoding"}},
+}
+FIND_OPTIONS = {
+    "-name", "-iname", "-path", "-ipath", "-wholename", "-regex", "-iregex", "-type", "-size", "-empty", "-mtime", "-mmin",
+    "-atime", "-amin", "-ctime", "-cmin", "-newer", "-maxdepth", "-mindepth", "-depth", "-prune", "-not", "-a", "-o", "-and",
+    "-or", "-print", "-print0", "-printf", "-ls", "-user", "-group", "-perm", "-links", "-xdev", "-mount", "-P", "-E",
+}
+FIND_NUMBER = re.compile(r"-\d+[A-Za-z]?")  # the -7 of `-mtime -7`
 SHELL_META = re.compile(r"[;&|<>`$()\\\n]")
 MAX_OUT = 4000
 USER_AGENT = "SmolPaw/0.1 (local agent; https://github.com/aurora7795/smolpaw)"
@@ -477,7 +500,8 @@ def _in_scope(path: str) -> bool:
 
 
 def _is_secret_file(path: Path) -> bool:
-    return path.name.startswith(".env") or ".ssh" in path.parts
+    # lower(): on a Mac's usual file system .ENV is the same file as .env
+    return path.name.lower().startswith(".env") or ".ssh" in (part.lower() for part in path.parts)
 
 
 # --- undo / reversible writes -----------------------------------------------------
@@ -585,6 +609,47 @@ def _date_argv(argv: list[str]) -> list[str] | None:
     return (["env", f"TZ={tz.group(1)}"] if tz else []) + ["date", *args]
 
 
+def _options_ok(argv: list[str]) -> bool:
+    """Whether every option of a read-only command is on its list."""
+    name, args = argv[0], argv[1:]
+    dashed = [a for a in args if a.startswith("-") and a != "-"]
+    if name == "find":
+        return all(a in FIND_OPTIONS or FIND_NUMBER.fullmatch(a) for a in dashed)
+    allowed = OPTIONS[name]
+    for a in dashed:
+        if a.startswith("--"):
+            if a.split("=", 1)[0] not in allowed["long"]:  # exact names: `--fi=x` is short for an unlisted one
+                return False
+            continue
+        if name in ("head", "grep") and a[1:].isdigit():  # head -5, grep -2
+            continue
+        for letter in a[1:]:
+            if letter in allowed.get("valued", ""):
+                break  # the rest of the token is its value
+            if letter not in allowed["flags"]:
+                return False
+    return True
+
+
+def _recursive(argv: list[str]) -> bool:
+    return argv[0] == "grep" and any(a == "--recursive" or (a.startswith("-") and not a.startswith("--") and set("rR") & set(a))
+                                     for a in argv[1:])
+
+
+def _would_read_secrets(argv: list[str]) -> bool:
+    """Whether a recursive grep would go through a secrets file, or follow a link out of the folders it may read."""
+    if not _recursive(argv):
+        return False
+    roots = [p for p in (_resolve(a) for a in argv[1:] if not a.startswith("-")) if p.is_dir()] or [WORKSPACE.resolve()]
+    for root in roots:
+        for folder, dirs, files in os.walk(root):
+            for name in dirs + files:
+                p = Path(folder) / name
+                if _is_secret_file(p) or (p.is_symlink() and not _in_scope(str(p))):
+                    return True
+    return False
+
+
 def _read_only_argv(cmd: str) -> list[str] | None:
     """Return argv if cmd is a single read-only command touching only in-scope paths."""
     if SHELL_META.search(cmd):
@@ -597,11 +662,13 @@ def _read_only_argv(cmd: str) -> list[str] | None:
         return _date_argv(argv)
     if not argv or argv[0] not in READ_ONLY_CMDS:
         return None
-    if argv[0] == "find" and FIND_UNSAFE & set(argv):
+    if not _options_ok(argv):
         return None
     if not all(_in_scope(a) for a in argv[1:] if not a.startswith("-")):
         return None
     if any(_is_secret_file(_resolve(a)) for a in argv[1:] if not a.startswith("-")):
+        return None
+    if _would_read_secrets(argv):
         return None
     # Expand ~ ourselves: argv runs without a shell, so a literal "~" would otherwise reach the command.
     return argv[:1] + [os.path.expanduser(a) for a in argv[1:]]
@@ -671,7 +738,7 @@ def _needs_file(argv: list[str]) -> bool:
             plain.append(a)
     if argv[0] == "grep":
         flags = [a for a in argv[1:] if a.startswith("-")]
-        if any(a == "--recursive" or (not a.startswith("--") and set("rR") & set(a)) for a in flags):
+        if _recursive(argv):
             return False
         return len(plain) < (1 if any(a.startswith(("-e", "--regexp")) for a in flags) else 2) or "-" in plain[1:]
     return argv[0] in {"cat", "head", "wc"} and (not plain or "-" in plain)
@@ -1668,7 +1735,7 @@ def list_dir(path: str = ".") -> str:
         path: Folder path, e.g. "." or "../skills".
     """
     p = _resolve(path)
-    if ".ssh" in p.parts:
+    if ".ssh" in (part.lower() for part in p.parts):
         _log("list_dir", path=path, result="blocked (secrets folder)")
         return "BLOCKED: this folder holds secrets and cannot be listed."
     if not _in_scope(path) and not _approved(f"List folder outside workspace/:\n  {_visible(str(p), one_line=True)}"):

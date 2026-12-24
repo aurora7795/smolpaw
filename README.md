@@ -232,7 +232,9 @@ The Recent runs list can optionally show a model-written one-sentence summary (a
 | Write with an unseen id | A non-`GET` `http_request` whose body, query string or path carries an id (a field named `id` or ending in `Id`, `_id`, `Ids`, a numeric path segment) that was not in your request, earlier turns, `notes.md`, skills, or any tool output or `ask_user` answer this request returns `ERROR:` before any prompt or network call, naming the id fields (not the values, so an identical retry is refused too) and telling the model to look them up first. `0`, `-1` and empty ids are placeholders and pass; output past the 4,000-character clip counts as not seen. No prompt tokens (#102). |
 | Read-only shell commands on `workspace/` or `skills/` (`ls`, `cat`, `head`, `grep`, `find`, `wc`, `stat`, `file`) | Run freely. |
 | `date` that only reads the clock: `date`, optionally `-u` and one `+format`, optionally after a `TZ=Area/City` prefix (for example `TZ=Europe/Madrid date +%H:%M`) | Runs freely, except on Windows. Anything else with `date` (`-s`, `--set`, a bare number, `-d`, `-f`, `-r`, `-v`, `-j`, a second format, chaining) asks `[y/N]` like any other command. |
-| Any other shell command, pipes, redirects, `find -exec/-delete` | Ask first. |
+| The same commands with an option not on their list in `OPTIONS` (`generic_tools.py`), such as `file -f`, `wc --files0-from`, `grep -f`, `find -exec`, `-delete` or `-fprint` | Ask first: some options read or write another file (#176). |
+| A recursive `grep` over a folder that holds a `.env` file, or a link leading out of `workspace/` and `skills/` | Ask first. |
+| Any other shell command, pipes, redirects | Ask first. |
 | Reading outside `workspace/` and `skills/` | Ask first. |
 | Writing any file or skill | Ask first, showing the whole text. Prompts are never cut, so a long one means scrolling. |
 | `.env` files | Never readable or writable by the file tools. |
