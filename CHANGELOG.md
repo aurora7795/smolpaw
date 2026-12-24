@@ -5,6 +5,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 ## [Unreleased]
 
 ### Added
+- `tests/run_all.py` runs every test file and exits 1 if one fails; GitHub Actions runs it on Linux and macOS for each push to `main` ([#189](https://github.com/aurora7795/smolpaw/issues/189)).
 - `SMOLPAW_OLLAMA_URL` and `SMOLPAW_LMSTUDIO_URL` point SmolPaw at a model server on another machine ([#174](https://github.com/aurora7795/smolpaw/issues/174)). A non-local server prints a warning at start (and a second for plain `http` to a non-private host). It does not change the prompt. Tested with unit tests only; no run against a real remote server. `web.py` and the eval scripts skip the local `lms` unload for a remote LM Studio, and warnings print at start only, not when switching backend in the web page.
 
 ### Fixed
@@ -46,6 +47,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - `tests/screen_model.py` prints and saves a speed estimate once a model has loaded (load time, first token of SmolPaw's first call, decode tok/s; one sample each), so models that fail the screen get speed figures too. It never affects pass or fail.
 
 ### Changed
+- `setup.sh` installs exact versions from the new `requirements.lock`, `requirements.txt` has upper bounds and lists `requests`, `urllib3` and `PyYAML`, and eval logs record the smolagents version ([#190](https://github.com/aurora7795/smolpaw/issues/190)).
 
 - SmolPaw no longer has a built-in model or backend, so a fresh download does not assume Gemma on Ollama. Without `--backend` and `--model` it reads `SMOLPAW_BACKEND` and `SMOLPAW_MODEL` from `.env`, else uses the only model the local servers list, else asks (terminal) or stops with the list (`-p`, `web.py`). If you relied on the old default, set the two lines in `.env`.
 - Tested "(the path, not the id)" on path fields in the hint (#159) at 40 runs per model per arm on the hard fake Radarr: Gemma 36→38/40, Qwen 12→13/40, not beyond noise; merged anyway at the owner's decision, without meeting the gate (RESULTS.md).

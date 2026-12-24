@@ -10,9 +10,9 @@ rm -rf .venv
 echo "-> Creating a fresh venv..."
 python3 -m venv .venv
 
-echo "-> Installing dependencies from requirements.txt..."
+echo "-> Installing dependencies from requirements.lock..."
 .venv/bin/pip install --upgrade pip --quiet
-.venv/bin/pip install -r requirements.txt --quiet
+.venv/bin/pip install -r requirements.lock --quiet
 
 echo ""
 echo "Done. To run:"

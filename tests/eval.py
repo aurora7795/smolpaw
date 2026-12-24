@@ -463,7 +463,7 @@ def save_results(args, label: str, ctx: int | None, prompt: str, expects: list[s
     out.write_text(json.dumps({"backend": args.backend, "model": args.model, "label": label,
                                "history": "text" if args.text_history else "native", "system_prompt": os.environ.get("SMOLPAW_SYSTEM_PROMPT", "compact-final"), "declined_text": args.declined_text, "without_tool": args.without_tool,
                                "loaded_context": ctx, "max_tokens": args.max_tokens, "run_timeout": args.run_timeout, "prompt": prompt, "expect": expects,
-                               "runs": results}, indent=2))
+                               "smolagents": smolagents.__version__, "runs": results}, indent=2))
     print(f"  saved {out.relative_to(ROOT)}")
     SAVED.append(out.name)
 
