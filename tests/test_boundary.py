@@ -221,6 +221,7 @@ g.http_request("POST", f"{service}/items", '{"name": "x"}')
 g.UNATTENDED = g.UNATTENDED_WEB = True
 g.http_request("GET", f"{service}/moved")
 check("a bearer token does not leave the service either", elsewhere == [])
+g.UNATTENDED = g.UNATTENDED_WEB = False
 
 # --- Windows: what PowerShell reads differently from a POSIX shell (the filter only; nothing here runs PowerShell) ---
 was_windows, g.WINDOWS = g.WINDOWS, True
@@ -234,6 +235,19 @@ for cmd in ("ls", "cat a.txt", "cat sub/b.txt", 'cat "O\'Brien notes.txt"', "cat
 g.WINDOWS = was_windows
 for char in ("\r", "\x0b", "\x1b", "\x00", "\x85"):
     check(f"a command with control character {ord(char):#04x} asks everywhere", g._read_only_argv(f"cat 'a.txt{char}'") is None)
+
+# --- ssh_run: a command is never an option for the local ssh ---
+g.NOTES.write_text("- box: ssh me@127.0.0.1 | port=1\n- diag: ssh me@127.0.0.1 | port=1 | readonly=diag\n")
+say(True)
+made = tmp / "made-here"
+for device in ("box", "diag"):
+    for cmd in (f"-oProxyCommand=touch {made}", f"  -oProxyCommand=touch {made}", "-E/tmp/x", "-V", "--"):
+        asked.clear()
+        check(f"{device}: {cmd[:16]!r} is refused without a prompt", g.ssh_run(device, cmd).startswith("ERROR: command cannot start") and not asked)
+check("nothing ran on this machine", not made.exists())
+say(False)
+asked.clear()
+check("an ordinary command still asks", g.ssh_run("box", "ls -la") == g.DECLINED and len(asked) == 1)
 
 print(f"\n{failed} failed")
 sys.exit(1 if failed else 0)

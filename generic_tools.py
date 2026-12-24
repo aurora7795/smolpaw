@@ -901,6 +901,10 @@ def ssh_run(device: str, command: str) -> str:
         return f"ERROR: unknown device {device!r}. Devices in notes.md: {', '.join(known) or 'none'}."
     if not isinstance(command, str) or not command.strip() or len(command) > 2000 or "\0" in command:
         return "ERROR: command must be 1 to 2000 characters."
+    if command.lstrip().startswith("-"):
+        # ssh reads options after the host too, so this would be an option for ssh here, not a command for the device
+        _log("ssh", device=device, command=command, result="refused (starts with -)")
+        return "ERROR: command cannot start with '-'. Start with the program to run on the device, e.g. \"uptime\"."
     pass_env = dev.get("pass_env")
     password = os.environ.get(pass_env, "") if pass_env else ""
     if pass_env and not password:

@@ -61,6 +61,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - Durations of a minute or more are shown as hours, minutes and seconds (`2m 05s`, `1h 02m 03s`) in the web page's working line, Recent runs and timeout lines, the terminal's waiting counter and step footer, and exported findings.
 
 ### Security
+- `ssh_run` refuses a command that starts with `-`. The local `ssh` reads options after the host as well, so an approved "command" such as `-oProxyCommand=...` would have run on this machine instead of the device.
 - Windows: a read-only command could carry text that PowerShell runs as a second command, or name `env:` to print environment variables, with no prompt. Only plain file names and text pass now; wildcards and `:` ask. Checked in the filter, not on a Windows machine. A control character in a command asks on every system.
 - A key that crossed the point where output is cut could leave its first part in the run log, or in what `fetch_page` returns for an error page. Text is now masked before it is cut ([#183](https://github.com/aurora7795/smolpaw/issues/183)).
 - A service's API key could reach another server: the check after a write followed `Location` headers and redirects with the key attached, and so did reads in runs with web access allowed. Neither leaves the service now, and the report says `not verified` instead. `fields match` is only said when at least one sent field came back ([#177](https://github.com/aurora7795/smolpaw/issues/177)).
