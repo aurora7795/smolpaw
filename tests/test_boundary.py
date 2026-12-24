@@ -203,3 +203,25 @@ check("a service and a device can have a hyphen in the name", list(g.services())
 check("get=ask holds for a hyphenated name, and its line does not vouch for the address",
       g._get_asks("http://hub:8123/toggle") and "http://hub:8123" not in g._vouched_urls())
 
+# --- #188: bearer tokens ---
+g.NOTES.write_text(f"- svc: {service} | key_env=BT_KEY | auth=bearer\n")
+say(False)
+g.http_request("GET", f"{service}/items/1")
+check("auth=bearer sends an Authorization header", Service.seen[-1] == ("/items/1", f"Bearer {KEY}"))
+os.environ["BT_KEY"] = f"Bearer {KEY}"
+g.http_request("GET", f"{service}/items/1")
+check("a value already saved with Bearer is not doubled", Service.seen[-1][1] == f"Bearer {KEY}")
+check("the token is masked with and without its prefix", KEY not in g._redact(f"{KEY} and Bearer {KEY}"))
+g.NOTES.write_text(f"- svc: {service} | key_env=BT_KEY | auth=basic\n")
+check("an unknown scheme sends no key, and is reported", g._auth_headers(service) == {} and "auth=bearer" in g.notes_problems()[0])
+g.NOTES.write_text(f"- svc: {service} | key_env=BT_KEY | auth=bearer\n")
+Service.location = f"{other}/items/1"
+say(True)
+g.http_request("POST", f"{service}/items", '{"name": "x"}')
+g.UNATTENDED = g.UNATTENDED_WEB = True
+g.http_request("GET", f"{service}/moved")
+check("a bearer token does not leave the service either", elsewhere == [])
+
+print(f"\n{failed} failed")
+sys.exit(1 if failed else 0)
+

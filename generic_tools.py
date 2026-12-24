@@ -184,6 +184,7 @@ def services() -> dict[str, dict]:
 def _secrets() -> list[str]:
     """Every value to mask in output: service keys named in notes.md, and secrets entered on the web page."""
     values = [os.environ.get(s.get("key_env", ""), "") for s in services().values()]
+    values += [_bare_token(v) for v in values]  # a token saved as "Bearer abc" must be masked on its own too (#188)
     logins = [os.environ.get(d.get("pass_env", ""), "") for d in devices().values()]
     return [v for v in values if len(v) >= 8] + [v for v in logins if len(v) >= secret_store.MIN_MASK] + secret_store.values()
 
@@ -836,7 +837,7 @@ def apply_devices() -> bool:
 
 
 NOTE_LIKE = re.compile(r"^\s*[-*+]\s*([^\s:|][^:|]*?)\s*:\s*(https?://\S+|ssh\s+\S+)(.*)$")
-NOTE_OPTIONS = {"service": {"key_env", "header", "get"}, "device": {"pass_env", "port", "readonly"}}
+NOTE_OPTIONS = {"service": {"key_env", "header", "get", "auth"}, "device": {"pass_env", "port", "readonly"}}
 
 
 def notes_problems(text: str | None = None) -> list[str]:
@@ -863,6 +864,8 @@ def notes_problems(text: str | None = None) -> list[str]:
         opts = dict(kv.split("=", 1) for kv in rest.strip().removeprefix("| ").split(" | ") if "=" in kv)
         for key in sorted(set(opts) - NOTE_OPTIONS[kind]):
             found.append(f"{where}: unknown option {key}= is ignored.")
+        if opts.get("auth", "bearer").lower() != "bearer":
+            found.append(f"{where}: only auth=bearer is supported, so the key is not sent.")
         if opts.get("readonly", "diag") != "diag":
             found.append(f"{where}: only readonly=diag has an effect, so every command asks.")
         env = opts.get("key_env") or opts.get("pass_env")
@@ -976,12 +979,21 @@ def _cut_note(r: requests.Response) -> str:
     return f" (incomplete reply: {why})" if why else ""
 
 
+def _bare_token(value: str) -> str:
+    """A key without the "Bearer " some people save in front of it."""
+    return value[7:].strip() if value[:7].lower() == "bearer " else value
+
+
 def _auth_headers(url: str) -> dict[str, str]:
     u = urlparse(url)
     for svc in services().values():
         s = urlparse(svc["url"])
         if (u.scheme, u.netloc) == (s.scheme, s.netloc) and svc.get("key_env"):
             key = os.environ.get(svc["key_env"], "")
+            if key and "auth" in svc:
+                if svc["auth"].lower() != "bearer":
+                    return {}  # an unknown scheme: do not send the key in a form nobody chose; notes_problems() says so
+                return {svc.get("header", "Authorization"): "Bearer " + _bare_token(key)}
             if key:
                 return {svc.get("header", "X-Api-Key"): key}
     return {}
