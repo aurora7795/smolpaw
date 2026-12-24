@@ -242,6 +242,7 @@ The Recent runs list can optionally show a model-written one-sentence summary (a
 | `date` that only reads the clock: `date`, optionally `-u` and one `+format`, optionally after a `TZ=Area/City` prefix (for example `TZ=Europe/Madrid date +%H:%M`) | Runs freely, except on Windows. Anything else with `date` (`-s`, `--set`, a bare number, `-d`, `-f`, `-r`, `-v`, `-j`, a second format, chaining) asks `[y/N]` like any other command. |
 | The same commands with an option not on their list in `OPTIONS` (`generic_tools.py`), such as `file -f`, `wc --files0-from`, `grep -f`, `find -exec`, `-delete` or `-fprint` | Ask first: some options read or write another file (#176). |
 | A recursive `grep` over a folder that holds a `.env` file, or a link leading out of `workspace/` and `skills/` | Ask first. |
+| On Windows, a read-only command holding anything but letters, digits and ` ._-/=+,@%~#'`, so also wildcards and `:` | Ask first: PowerShell reads curly quotes, wildcards and names such as `env:` in its own way. |
 | Any other shell command, pipes, redirects | Ask first. |
 | Reading outside `workspace/` and `skills/` | Ask first. |
 | Writing any file or skill | Ask first, showing the whole text. Prompts are never cut, so a long one means scrolling. |

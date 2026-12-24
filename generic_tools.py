@@ -651,10 +651,18 @@ def _would_read_secrets(argv: list[str]) -> bool:
     return False
 
 
+def _windows_safe(argv: list[str]) -> bool:
+    """Whether PowerShell will take each argument as the plain file name or text it looks like.
+
+    It reads curly quotes as quotes, expands * ? [ ] itself (after our checks), and `:` names a drive, a provider such
+    as env: or a hidden stream. So only letters, digits and the characters below pass; the rest asks."""
+    return all(c.isalnum() or c in " ._-/=+,@%~#'" for a in argv for c in a)
+
+
 def _read_only_argv(cmd: str) -> list[str] | None:
     """Return argv if cmd is a single read-only command touching only in-scope paths."""
-    if SHELL_META.search(cmd):
-        return None
+    if SHELL_META.search(cmd) or any(unicodedata.category(c) == "Cc" and c != "\t" for c in cmd):
+        return None  # a control character: PowerShell also ends a command at a carriage return
     try:
         argv = shlex.split(cmd)
     except ValueError:
@@ -663,7 +671,7 @@ def _read_only_argv(cmd: str) -> list[str] | None:
         return _date_argv(argv)
     if not argv or argv[0] not in READ_ONLY_CMDS:
         return None
-    if not _options_ok(argv):
+    if not _options_ok(argv) or (WINDOWS and not _windows_safe(argv)):
         return None
     if not all(_in_scope(a) for a in argv[1:] if not a.startswith("-")):
         return None

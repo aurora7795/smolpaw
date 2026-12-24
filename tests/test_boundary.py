@@ -222,6 +222,19 @@ g.UNATTENDED = g.UNATTENDED_WEB = True
 g.http_request("GET", f"{service}/moved")
 check("a bearer token does not leave the service either", elsewhere == [])
 
+# --- Windows: what PowerShell reads differently from a POSIX shell (the filter only; nothing here runs PowerShell) ---
+was_windows, g.WINDOWS = g.WINDOWS, True
+for name, cmd in {"a curly quote": 'cat "a.txt\u2019 x \u2018b"', "a low curly quote": 'cat "a.txt\u201a x"', "a carriage return": 'cat "a.txt\rx"',
+                  "a curly quote and a carriage return": 'cat "a.txt\u2019\rGet-Date #"', "a drive": "cat env:NAME", "a quoted drive": "ls 'env:'",
+                  "a provider path": "cat Env::NAME", "a hidden stream": "cat a.txt:x", "a wildcard": "cat *", "a wildcard set": "cat [.]env",
+                  "a one-character wildcard": "cat ?env", "a parameter": "ls -Path sub"}.items():
+    check(f"on Windows {name} asks", g._read_only_argv(cmd) is None)
+for cmd in ("ls", "cat a.txt", "cat sub/b.txt", 'cat "O\'Brien notes.txt"', "cat caf\u00e9.txt", "ls sub", "head -n 5 a.txt"):
+    check(f"on Windows {cmd!r} still runs free", g._read_only_argv(cmd) is not None)
+g.WINDOWS = was_windows
+for char in ("\r", "\x0b", "\x1b", "\x00", "\x85"):
+    check(f"a command with control character {ord(char):#04x} asks everywhere", g._read_only_argv(f"cat 'a.txt{char}'") is None)
+
 print(f"\n{failed} failed")
 sys.exit(1 if failed else 0)
 
