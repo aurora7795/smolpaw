@@ -317,8 +317,8 @@ def env_max_tokens() -> int | None:
 
 
 # The smolagents tool-calling prompt prints every tool again as text and carries notional examples and text-blob
-# instructions; the tools already go out as native schemas, so the compact style drops all of that (#125). It is the
-# default; SMOLPAW_SYSTEM_PROMPT=default brings smolagents' own prompt back, for comparison.
+# instructions; the tools already go out as native schemas, so the compact styles drop all of that (#125).
+# compact-final, below, is the default (#130); SMOLPAW_SYSTEM_PROMPT=default brings smolagents' own prompt back, for comparison.
 COMPACT_SYSTEM_PROMPT = """You are an assistant that solves the user's task by calling tools. After each call you get its result; use it to choose the next call. Finish by calling final_answer with your answer: it is the only way to end.
 {%- if custom_instructions %}
 
