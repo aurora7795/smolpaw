@@ -539,7 +539,7 @@ try:
     schedules.set_enabled(s_a["id"], False)
     Scheduler(sess, approvals, clock=lambda: T0 + timedelta(minutes=15)).tick()
     wait_idle(sess)
-    schedules.set_enabled(s_a["id"], True)
+    schedules.set_enabled(s_a["id"], True, now=T0 + timedelta(minutes=15))
 
     check("two different schedules that both defer: two entries, oldest first",
           len(sess.needs_approval) == 2
@@ -558,8 +558,8 @@ try:
     schedules.set_enabled(s_b["id"], False)
     Scheduler(sess, approvals, clock=lambda: datetime(2026, 10, 26, 13, 0)).tick()
     wait_idle(sess)
-    schedules.set_enabled(s_a["id"], True)
-    schedules.set_enabled(s_b["id"], True)
+    schedules.set_enabled(s_a["id"], True, now=T0 + timedelta(minutes=15))
+    schedules.set_enabled(s_b["id"], True, now=T0 + timedelta(minutes=15))
 
     check("a run with no declined actions adds nothing and leaves other entries alone",
           len(sess.needs_approval) == 2
