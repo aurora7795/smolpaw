@@ -141,13 +141,16 @@ _log_file: Path | None = None
 
 # --- logging, secrets -------------------------------------------------------------
 
+SERVICE_LINE = re.compile(r"^- (\w+): (https?://\S+)((?: \| \w+=\S+)*)\s*$")
+
+
 def services() -> dict[str, dict]:
     """Parse notes.md lines like `- radarr: http://host:7878 | key_env=RADARR_API_KEY | header=X-Api-Key`."""
     found = {}
     if not NOTES.exists():
         return found
     for line in NOTES.read_text(encoding="utf-8").splitlines():
-        m = re.match(r"^- (\w+): (https?://\S+)((?: \| \w+=\S+)*)\s*$", line)
+        m = SERVICE_LINE.match(line)
         if not m:
             continue
         opts = dict(kv.split("=", 1) for kv in m.group(3).split(" | ") if kv)
@@ -763,6 +766,45 @@ def apply_devices() -> bool:
     elif not has and ssh_run in GENERIC_TOOLS:
         GENERIC_TOOLS.remove(ssh_run)
     return has
+
+
+NOTE_LIKE = re.compile(r"^\s*[-*+]\s*([^\s:|][^:|]*?)\s*:\s*(https?://\S+|ssh\s+\S+)(.*)$")
+NOTE_OPTIONS = {"service": {"key_env", "header", "get"}, "device": {"pass_env", "port", "readonly"}}
+
+
+def notes_problems(text: str | None = None) -> list[str]:
+    """Lines of notes.md that look like a service or device but are not read as one, and settings in them that will
+    not work (#187). For the user only; the model never sees it. Names a line by number and name, never by its text."""
+    if text is None:
+        text = NOTES.read_text(encoding="utf-8") if NOTES.exists() else ""
+    found = []
+    for n, line in enumerate(text.splitlines(), 1):
+        m = NOTE_LIKE.match(line)
+        if not m:
+            continue
+        name, target, rest = m.groups()
+        kind = "device" if target.startswith("ssh") else "service"
+        where = f"notes.md line {n} ({_visible(_redact(name), one_line=True)[:40]})"
+        if not (DEVICE_LINE if kind == "device" else SERVICE_LINE).match(line):
+            # "- Radarr spec: https://..." is a noted address, not a service, unless it carries options
+            if kind == "device" or re.search(r"\|\s*\w+\s*=", rest) or not (re.search(r"\s", name) or rest.strip()):
+                why = ("a name can hold only letters, digits and _" if not re.fullmatch(r"\w+", name) else
+                       "the form is `- name: " + ("ssh user@host" if kind == "device" else "URL") +
+                       " | option=value`, with single spaces")
+                found.append(f"{where} looks like a {kind} but is not read as one: {why}.")
+            continue
+        opts = dict(kv.split("=", 1) for kv in rest.strip().removeprefix("| ").split(" | ") if "=" in kv)
+        for key in sorted(set(opts) - NOTE_OPTIONS[kind]):
+            found.append(f"{where}: unknown option {key}= is ignored.")
+        if opts.get("readonly", "diag") != "diag":
+            found.append(f"{where}: only readonly=diag has an effect, so every command asks.")
+        env = opts.get("key_env") or opts.get("pass_env")
+        if env and not os.environ.get(env):
+            found.append(f"{where}: {_visible(_redact(env), one_line=True)[:40]} is not set, so requests go without it."
+                         if kind == "service" else f"{where}: {_visible(_redact(env), one_line=True)[:40]} is not set, so ssh_run will refuse.")
+        elif kind == "service" and env and len(os.environ[env]) < 8:
+            found.append(f"{where}: its key is under 8 characters, too short to be masked in output and logs.")
+    return found
 
 
 @tool

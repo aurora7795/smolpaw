@@ -1245,6 +1245,8 @@ def main() -> None:
             print(f"[Warning] {line}", file=sys.stderr)
     except NoModel as exc:
         raise SystemExit(f"[Error] {exc}")
+    for line in g.notes_problems():
+        print(f"[Warning] {line}", file=sys.stderr)
     max_steps = args.max_steps or int(os.environ.get("MAX_STEPS", MAX_STEPS))
     token = os.environ.get("SMOLPAW_WEB_TOKEN") or secrets.token_urlsafe(18)
     approvals = Approvals(args.timeout)
@@ -1654,6 +1656,9 @@ async function openNotesEditor(box) {
     }
     out.appendChild(pre);
     if (p.masked) { const m = document.createElement("div"); m.className = "meta"; m.textContent = "A secret in the text will be masked when saved."; out.appendChild(m); }
+    for (const problem of p.problems || []) {
+      const m = document.createElement("div"); m.className = "meta"; m.style.color = "var(--no)"; m.textContent = problem; out.appendChild(m);
+    }
     if (p.sensitive.length) {
       const w = document.createElement("div");
       w.className = "meta"; w.style.color = "var(--no)";

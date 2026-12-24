@@ -161,3 +161,27 @@ env = {**os.environ, "LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0
 r = subprocess.run([sys.executable, "-c", code, str(ROOT)], capture_output=True, text=True, cwd=tmp, env=env)
 check("notes, files, skills and memory are UTF-8 whatever the system's encoding", r.stdout.strip() == "True")
 
+# --- #187: notes.md lines that are not read the way they look ---
+os.environ["RT_KEY"], os.environ["RT_SHORT"] = "a-long-enough-key", "short"
+os.environ.pop("RT_UNSET", None)
+for line, expect in {
+    "- home-assistant: http://ha:8123": "letters, digits and _",
+    "- nas-box: ssh me@nas | readonly=diag": "looks like a device",
+    "- radarr: http://r:7878 |key_env=RT_KEY": "single spaces",
+    "- radarr:  http://r:7878": "single spaces",
+    "* radarr: http://r:7878": "single spaces",
+    "- radarr: http://r:7878 | key_evn=RT_KEY": "unknown option key_evn=",
+    "- radarr: http://r:7878 | key_env=RT_UNSET": "RT_UNSET is not set",
+    "- radarr: http://r:7878 | key_env=RT_SHORT": "too short to be masked",
+    "- nas: ssh me@nas | pass_env=RT_UNSET": "ssh_run will refuse",
+    "- nas: ssh me@nas | readonly=yes": "only readonly=diag",
+}.items():
+    found = g.notes_problems("# notes\n" + line)
+    check(f"{line!r} is reported", len(found) == 1 and expect in found[0] and "line 2" in found[0])
+for line in ("- radarr: http://r:7878 | key_env=RT_KEY | header=X-Api-Key", "- lamp: http://l | get=ask", "- nas: ssh me@nas | port=22",
+             "- timezone: Europe/London", "- Radarr spec: https://example.com/openapi.json", "- docs: https://example.com for reference",
+             "See https://example.com"):
+    check(f"{line!r} is not", g.notes_problems(line) == [])
+check("the example notes have only the keys left to set",
+      all("is not set" in p for p in g.notes_problems((ROOT / "notes.example.md").read_text(encoding="utf-8"))))
+

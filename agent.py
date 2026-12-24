@@ -638,6 +638,9 @@ def main() -> None:
             print(f"[Warning] {line}", file=sys.stderr)
     except NoModel as exc:
         sys.exit(f"[Error] {exc}")
+    if args.tools == "generic" and not args.text:
+        for line in generic_tools.notes_problems():
+            print(f"[Warning] {line}", file=sys.stderr)
     max_steps = args.max_steps or int(os.environ.get("MAX_STEPS", MAX_STEPS))
 
     if args.prompt is not None:

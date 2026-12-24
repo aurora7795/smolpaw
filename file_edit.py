@@ -225,7 +225,7 @@ def notes_preview(text: object, local: bool) -> tuple[str | None, dict]:
     sensitive = sensitive_lines(old, clean)
     diff = [line for line in difflib.unified_diff(g._redact(old).splitlines(), g._redact(clean).splitlines(),
                                                  "notes.md (now)", "notes.md (new)", n=1, lineterm="")]
-    return None, {"diff": diff, "changed": old != clean, "masked": masked, "sensitive": sensitive,
+    return None, {"problems": g.notes_problems(clean), "diff": diff, "changed": old != clean, "masked": masked, "sensitive": sensitive,
                   "needs_local": bool(sensitive) and not local, "token": _notes_token(old, clean)}
 
 

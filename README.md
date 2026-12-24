@@ -116,6 +116,8 @@ The harness adds the key from `.env` to requests for those hosts only. The model
 
 By default a listed service is read without asking, in unattended runs too, so "read-only" assumes its GETs are harmless. Marked, every `http_request` GET, `fetch_page` and `openapi_search` to it asks `[y/N]`; scheduled and `-p` runs decline them, even with web access allowed. Redirects into it, or from it, are not followed, and the harness skips its own follow-up GET after a write there. An exact address written elsewhere in `notes.md` is still read without asking, so you can vouch for one safe status page; the address on the service's own line does not count. Any value other than `get=free` asks. The mark is matched by host name and port: another name or IP address for the same machine is not recognised, which matters when web access is allowed. Shell commands such as `curl` ask as before.
 
+SmolPaw warns at start, and in the web page's **Review changes**, about a line that looks like a service or device but is not read as one (a hyphen in the name, two spaces, a missing space beside `|`), an option it does not know, a key or password variable that is not set, and a service key too short to be masked. The model does not see these warnings.
+
 #### Devices (ssh)
 ```
 - name: ssh user@host | pass_env=ENV_VAR | port=22 | readonly=diag
