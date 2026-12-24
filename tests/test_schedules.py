@@ -344,7 +344,17 @@ check("set_enabled() returns True when found", schedules.set_enabled(sid1, False
 loaded_disabled = [s for s in schedules.load() if s["id"] == sid1][0]
 check("set_enabled() persists False", loaded_disabled["enabled"] is False)
 check("set_enabled() returns False for unknown id", schedules.set_enabled("nonexistent", True) is False)
-schedules.set_enabled(sid1, True)
+_day = datetime(2026, 12, 1, 12, 0)
+_daily = schedules.add("daily", "0 7 * * *", now=_day)
+schedules.set_enabled(_daily["id"], True, now=_day + timedelta(days=5))
+check("enabling one that is already on leaves its next run alone (a missed slot still runs)",
+      next(s for s in schedules.load() if s["id"] == _daily["id"])["next_run"] == _daily["next_run"])
+schedules.set_enabled(_daily["id"], False)
+schedules.set_enabled(_daily["id"], True, now=_day + timedelta(days=10))
+check("switching a schedule back on does not make it due at once (#185)",
+      next(s for s in schedules.load() if s["id"] == _daily["id"])["next_run"] == "2026-12-12T07:00:00")
+schedules.remove(_daily["id"])
+schedules.set_enabled(sid1, True, now=datetime(2026, 10, 26, 8, 0))
 check("set_enabled() restores True", [s for s in schedules.load() if s["id"] == sid1][0]["enabled"] is True)
 
 # due()
@@ -355,7 +365,7 @@ check("due() at next_run returns schedule", len(due_at_9) >= 1 and any(s["id"] =
 # Disabled schedule is never due
 schedules.set_enabled(sid1, False)
 check("due() skips disabled schedules", not any(s["id"] == sid1 for s in schedules.due(datetime(2026, 10, 26, 9, 0))))
-schedules.set_enabled(sid1, True)
+schedules.set_enabled(sid1, True, now=datetime(2026, 10, 26, 8, 0))
 
 # mark_ran()
 schedules.mark_ran(sid1, datetime(2026, 10, 26, 9, 0))

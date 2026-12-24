@@ -45,6 +45,7 @@ import generic_tools as g  # noqa: E402
 from agent import BACKENDS, NO_ANSWER, build_agent, load_env, repeat_tail, step_trace  # noqa: E402
 import model_status  # noqa: E402
 from model_choice import backend_url  # noqa: E402
+import smolagents  # noqa: E402
 from smolagents.memory import ActionStep  # noqa: E402
 from smolagents.utils import AgentMaxStepsError, AgentParsingError  # noqa: E402
 from tests import fake_radarr, housekeeping_fixture, linux_fixture, probe_fixture, readonly_fixture, real_radarr, toplist_fixture, tracking_fixture  # noqa: E402
@@ -463,7 +464,7 @@ def save_results(args, label: str, ctx: int | None, prompt: str, expects: list[s
     out.write_text(json.dumps({"backend": args.backend, "model": args.model, "label": label,
                                "history": "text" if args.text_history else "native", "system_prompt": os.environ.get("SMOLPAW_SYSTEM_PROMPT", "compact-final"), "declined_text": args.declined_text, "without_tool": args.without_tool,
                                "loaded_context": ctx, "max_tokens": args.max_tokens, "run_timeout": args.run_timeout, "prompt": prompt, "expect": expects,
-                               "runs": results}, indent=2))
+                               "smolagents": smolagents.__version__, "runs": results}, indent=2))
     print(f"  saved {out.relative_to(ROOT)}")
     SAVED.append(out.name)
 

@@ -305,13 +305,18 @@ def remove(id: str) -> bool:
         return True
 
 
-def set_enabled(id: str, enabled: bool) -> bool:
-    """Enable or disable a schedule by id. Returns True if found, False otherwise."""
+def set_enabled(id: str, enabled: bool, now: datetime | None = None) -> bool:
+    """Enable or disable a schedule by id. Returns True if found, False otherwise.
+
+    Switching one back on recomputes next_run from `now`: a time that passed while it was off was not missed (#185).
+    """
     with _LOCK:
         schedules = load()
         found = False
         for s in schedules:
             if s.get("id") == id:
+                if enabled and not s.get("enabled"):
+                    s["next_run"] = next_run(s["cron"], now if now is not None else datetime.now()).isoformat()
                 s["enabled"] = bool(enabled)
                 found = True
                 break

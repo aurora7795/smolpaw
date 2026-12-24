@@ -10,7 +10,7 @@ safety rule lives here, not in the prompt, so the model cannot talk its way past
   - .env files can never be read or written
 """
 
-import unicodedata
+import contextlib
 import functools
 import hashlib
 import json
@@ -19,11 +19,13 @@ import platform
 import re
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import warnings
 from datetime import datetime
 from html.parser import HTMLParser
@@ -33,6 +35,7 @@ from urllib.parse import parse_qsl, urljoin, urlparse
 
 import requests
 import remote_readonly
+import urllib3
 import secret_store
 from smolagents import tool
 
@@ -138,13 +141,16 @@ _log_file: Path | None = None
 
 # --- logging, secrets -------------------------------------------------------------
 
+SERVICE_LINE = re.compile(r"^- (\w+): (https?://\S+)((?: \| \w+=\S+)*)\s*$")
+
+
 def services() -> dict[str, dict]:
     """Parse notes.md lines like `- radarr: http://host:7878 | key_env=RADARR_API_KEY | header=X-Api-Key`."""
     found = {}
     if not NOTES.exists():
         return found
-    for line in NOTES.read_text().splitlines():
-        m = re.match(r"^- (\w+): (https?://\S+)((?: \| \w+=\S+)*)\s*$", line)
+    for line in NOTES.read_text(encoding="utf-8").splitlines():
+        m = SERVICE_LINE.match(line)
         if not m:
             continue
         opts = dict(kv.split("=", 1) for kv in m.group(3).split(" | ") if kv)
@@ -249,8 +255,17 @@ def _show(label: str, text: str) -> None:
 def _log(kind: str, **fields) -> None:
     if _log_file:
         entry = {"t": datetime.now().isoformat(timespec="seconds"), "kind": kind, **fields}
-        with _log_file.open("a") as f:
+        with _log_file.open("a", encoding="utf-8") as f:
             f.write(_redact(json.dumps(entry, default=str)) + "\n")
+
+
+def _new_log_path(model: str) -> Path:
+    """A log name no run has used: ':' (Ollama tags) and other characters Windows refuses become '_' (#186)."""
+    stem = f"{datetime.now():%Y%m%d-%H%M%S}-{re.sub(r'[^A-Za-z0-9._-]', '_', model)}"
+    path, n = LOG_DIR / f"{stem}.jsonl", 2
+    while path.exists():  # another run of this model in the same second; "_" sorts after ".", which keeps the order
+        path, n = LOG_DIR / f"{stem}_{n}.jsonl", n + 1
+    return path
 
 
 def start_log(model: str, prompt: str, thread: str | None = None, schedule: str | None = None,
@@ -260,7 +275,7 @@ def start_log(model: str, prompt: str, thread: str | None = None, schedule: str 
     reset_search_count()
     reset_seen(prompt, context, build_instructions())
     LOG_DIR.mkdir(exist_ok=True)
-    _log_file = LOG_DIR / f"{datetime.now():%Y%m%d-%H%M%S}-{model.replace('/', '_')}.jsonl"
+    _log_file = _new_log_path(model)
     _log("start", model=model, prompt=prompt, **({"thread": thread} if thread else {}),
          **({"schedule": schedule} if schedule else {}), **({"backend": backend} if backend else {}))
     return _log_file
@@ -593,11 +608,43 @@ def _read_only_argv(cmd: str) -> list[str] | None:
 
 
 WINDOWS = platform.system() == "Windows"
+SHELL_TIMEOUT = 60  # seconds
 
 
 def _ps_quote(arg: str) -> str:
     """Quote one argument for PowerShell's single-quoted string syntax (double an embedded quote)."""
     return "'" + arg.replace("'", "''") + "'"
+
+
+KILL_GRACE = 2  # seconds between asking a timed-out command to stop and killing it
+
+
+def _run_limited(argv: list[str] | str, shell: bool = False, timeout: float | None = None) -> subprocess.CompletedProcess:
+    """Run a command in workspace/ with nothing on stdin, so it cannot take what the user types (#179). On a timeout
+    everything it started is stopped too, not only the first process (#181; on Windows only the first)."""
+    timeout = timeout or SHELL_TIMEOUT
+    if WINDOWS:
+        return subprocess.run(argv, shell=shell, cwd=WORKSPACE, capture_output=True, text=True, timeout=timeout,
+                              stdin=subprocess.DEVNULL)
+    proc = subprocess.Popen(argv, shell=shell, cwd=WORKSPACE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            stdin=subprocess.DEVNULL, start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except BaseException:  # a timeout, or Ctrl-C: the new session does not get the terminal's own
+        _stop_group(proc)
+        raise
+    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+
+def _stop_group(proc: subprocess.Popen) -> None:
+    """Stop a command and everything in its process group: SIGTERM, then SIGKILL for whatever is left."""
+    for sig, wait in ((signal.SIGTERM, KILL_GRACE), (signal.SIGKILL, KILL_GRACE)):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, sig)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(wait)
+    for pipe in (proc.stdout, proc.stderr):
+        pipe.close()
 
 
 def _run_argv(argv: list[str]) -> subprocess.CompletedProcess:
@@ -608,23 +655,38 @@ def _run_argv(argv: list[str]) -> subprocess.CompletedProcess:
         # it as a string literal instead of invoking it. shlex.join's POSIX quoting ('"'"') is also
         # not how PowerShell escapes an embedded quote, so arguments are quoted PowerShell-style.
         command = argv[0] + "".join(" " + _ps_quote(a) for a in argv[1:])
-        return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
-                              cwd=WORKSPACE, capture_output=True, text=True, timeout=60)
-    return subprocess.run(argv, cwd=WORKSPACE, capture_output=True, text=True, timeout=60)
+        return _run_limited(["powershell", "-NoProfile", "-NonInteractive", "-Command", command])
+    return _run_limited(argv)
+
+
+def _needs_file(argv: list[str]) -> bool:
+    """Whether a read-only command names no file, so it would read stdin, which is empty here (#179)."""
+    plain, value_next = [], False
+    for a in argv[1:]:
+        if value_next:
+            value_next = False
+        elif a.startswith("-") and a != "-":
+            value_next = a in {"head": {"-n", "-c"}, "grep": {"-A", "-B", "-C", "-m"}}.get(argv[0], set())
+        else:
+            plain.append(a)
+    if argv[0] == "grep":
+        flags = [a for a in argv[1:] if a.startswith("-")]
+        if any(a == "--recursive" or (not a.startswith("--") and set("rR") & set(a)) for a in flags):
+            return False
+        return len(plain) < (1 if any(a.startswith(("-e", "--regexp")) for a in flags) else 2) or "-" in plain[1:]
+    return argv[0] in {"cat", "head", "wc"} and (not plain or "-" in plain)
 
 
 def _run_shell_string(command: str) -> subprocess.CompletedProcess:
     """Run an already-approved command line. PowerShell on Windows: shell=True there means cmd.exe,
     which does not understand ls/cat either (those are PowerShell aliases, not cmd.exe built-ins)."""
     if WINDOWS:
-        return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
-                              cwd=WORKSPACE, capture_output=True, text=True, timeout=60)
+        return _run_limited(["powershell", "-NoProfile", "-NonInteractive", "-Command", command])
     # pipefail so a failing first stage of a pipe is not hidden by the last stage's exit 0 (#49)
     bash = shutil.which("bash")
     if bash:
-        return subprocess.run([bash, "-c", "set -o pipefail; " + command], cwd=WORKSPACE,
-                              capture_output=True, text=True, timeout=60)
-    return subprocess.run(command, shell=True, cwd=WORKSPACE, capture_output=True, text=True, timeout=60)
+        return _run_limited([bash, "-c", "set -o pipefail; " + command])
+    return _run_limited(command, shell=True)
 
 
 @tool
@@ -637,6 +699,8 @@ def run_shell(command: str) -> str:
     """
     WORKSPACE.mkdir(exist_ok=True)
     argv = _read_only_argv(command)
+    if argv and _needs_file(argv):
+        return f"ERROR: this {argv[0]} command names no file, so it has nothing to read. Add the file, e.g. `{argv[0]} ... notes.txt`."
     if argv:
         proc = lambda: _run_argv(argv)  # noqa: E731
     else:
@@ -648,7 +712,7 @@ def run_shell(command: str) -> str:
     except subprocess.TimeoutExpired:
         if not argv:
             ACTIONS.append(f"shell timed out, outcome unknown: {command}")
-        return "ERROR: command timed out after 60s. If it changes anything, its outcome is unknown."
+        return f"ERROR: command timed out after {SHELL_TIMEOUT}s and was stopped. If it changes anything, its outcome is unknown."
     except OSError as exc:
         # e.g. the command does not exist on this platform (#33): report cleanly, do not crash the tool call.
         if not argv:
@@ -678,7 +742,7 @@ def devices() -> dict[str, dict]:
     found = {}
     if not NOTES.exists():
         return found
-    for line in NOTES.read_text().splitlines():
+    for line in NOTES.read_text(encoding="utf-8").splitlines():
         m = DEVICE_LINE.match(line)
         if not m:
             continue
@@ -702,6 +766,45 @@ def apply_devices() -> bool:
     elif not has and ssh_run in GENERIC_TOOLS:
         GENERIC_TOOLS.remove(ssh_run)
     return has
+
+
+NOTE_LIKE = re.compile(r"^\s*[-*+]\s*([^\s:|][^:|]*?)\s*:\s*(https?://\S+|ssh\s+\S+)(.*)$")
+NOTE_OPTIONS = {"service": {"key_env", "header", "get"}, "device": {"pass_env", "port", "readonly"}}
+
+
+def notes_problems(text: str | None = None) -> list[str]:
+    """Lines of notes.md that look like a service or device but are not read as one, and settings in them that will
+    not work (#187). For the user only; the model never sees it. Names a line by number and name, never by its text."""
+    if text is None:
+        text = NOTES.read_text(encoding="utf-8") if NOTES.exists() else ""
+    found = []
+    for n, line in enumerate(text.splitlines(), 1):
+        m = NOTE_LIKE.match(line)
+        if not m:
+            continue
+        name, target, rest = m.groups()
+        kind = "device" if target.startswith("ssh") else "service"
+        where = f"notes.md line {n} ({_visible(_redact(name), one_line=True)[:40]})"
+        if not (DEVICE_LINE if kind == "device" else SERVICE_LINE).match(line):
+            # "- Radarr spec: https://..." is a noted address, not a service, unless it carries options
+            if kind == "device" or re.search(r"\|\s*\w+\s*=", rest) or not (re.search(r"\s", name) or rest.strip()):
+                why = ("a name can hold only letters, digits and _" if not re.fullmatch(r"\w+", name) else
+                       "the form is `- name: " + ("ssh user@host" if kind == "device" else "URL") +
+                       " | option=value`, with single spaces")
+                found.append(f"{where} looks like a {kind} but is not read as one: {why}.")
+            continue
+        opts = dict(kv.split("=", 1) for kv in rest.strip().removeprefix("| ").split(" | ") if "=" in kv)
+        for key in sorted(set(opts) - NOTE_OPTIONS[kind]):
+            found.append(f"{where}: unknown option {key}= is ignored.")
+        if opts.get("readonly", "diag") != "diag":
+            found.append(f"{where}: only readonly=diag has an effect, so every command asks.")
+        env = opts.get("key_env") or opts.get("pass_env")
+        if env and not os.environ.get(env):
+            found.append(f"{where}: {_visible(_redact(env), one_line=True)[:40]} is not set, so requests go without it."
+                         if kind == "service" else f"{where}: {_visible(_redact(env), one_line=True)[:40]} is not set, so ssh_run will refuse.")
+        elif kind == "service" and env and len(os.environ[env]) < 8:
+            found.append(f"{where}: its key is under 8 characters, too short to be masked in output and logs.")
+    return found
 
 
 @tool
@@ -766,6 +869,46 @@ def ssh_run(device: str, command: str) -> str:
 
 # --- http -------------------------------------------------------------------------
 
+HTTP_DEADLINE = 60.0  # seconds for a whole reply; the timeout= of requests only limits each wait for more data
+HTTP_MAX_BYTES = 5_000_000
+SPEC_MAX_BYTES = 20_000_000
+
+
+def _capped(r: requests.Response, cap: int | None = None) -> requests.Response:
+    """Read the body of a stream=True reply up to HTTP_DEADLINE and `cap` bytes, then close it (#182).
+
+    An endless reply (an event stream) or a huge download would otherwise hold the run where neither Stop nor the
+    schedule time limit can end it. `r.cut` says why a body is incomplete; it is unset when all of it arrived.
+    """
+    if not isinstance(r, requests.Response):  # a test's stand-in
+        return r
+    cap = cap or HTTP_MAX_BYTES
+    deadline = time.monotonic() + HTTP_DEADLINE
+    chunks, size = [], 0
+    try:
+        while chunk := r.raw.read1(65_536, decode_content=True):
+            chunks.append(chunk)
+            size += len(chunk)
+            if size > cap:
+                r.cut = f"cut at {cap // 1_000_000} MB"
+                break
+            if time.monotonic() > deadline:
+                r.cut = f"still arriving after {HTTP_DEADLINE:.0f}s, so cut"
+                break
+    except urllib3.exceptions.HTTPError as exc:
+        raise requests.ConnectionError(exc) from exc
+    finally:
+        r.close()
+    r._content, r._content_consumed = b"".join(chunks)[:cap], True
+    return r
+
+
+def _cut_note(r: requests.Response) -> str:
+    """" (incomplete: ...)" for a reply _capped() cut short, else ""."""
+    why = getattr(r, "cut", "")
+    return f" (incomplete reply: {why})" if why else ""
+
+
 def _auth_headers(url: str) -> dict[str, str]:
     u = urlparse(url)
     for svc in services().values():
@@ -790,7 +933,9 @@ def _is_service(url: str) -> bool:
 class _TextExtractor(HTMLParser):
     """Collect a page's visible text, one line per block element, keeping <main> apart."""
 
-    SKIP = {"script", "style", "noscript", "svg", "template", "head", "nav", "aside", "footer", "form"}
+    SKIP = {"script", "style", "noscript", "svg", "template", "nav", "aside", "footer"}
+    HEAD = {"title", "meta", "link", "base", "script", "style", "noscript", "template"}  # anything else ends <head>
+    CONTROLS = {"select", "button", "textarea"}  # skipped inside a form; the form's own text may be the whole page (#178)
     BLOCK = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section",
              "article", "header", "footer", "table", "ul", "ol", "pre", "blockquote", "title"}
 
@@ -802,10 +947,21 @@ class _TextExtractor(HTMLParser):
         self.main: list[str] = []
         self.title = ""
         self._skip = 0
+        self._in_head = False
+        self._form = 0
+        self._controls = 0
         self._in_main = 0
         self._in_title = False
 
     def handle_starttag(self, tag, attrs):
+        if tag == "head":
+            self._in_head = True
+        elif tag not in self.HEAD:  # </head> is optional in HTML (#178)
+            self._in_head = False
+        if tag == "form":
+            self._form += 1
+        elif tag in self.CONTROLS and self._form:
+            self._controls += 1
         if tag == "title":
             self._in_title = True
         elif tag in self.SKIP:
@@ -818,6 +974,13 @@ class _TextExtractor(HTMLParser):
             self._add(" | ")  # else a row's cells run together: 202396thOppenheimer
 
     def handle_endtag(self, tag):
+        if tag == "head":
+            self._in_head = False
+        elif tag == "form" and self._form:
+            self._form -= 1
+            self._controls = 0  # an unclosed control must not hide the rest of the page
+        elif tag in self.CONTROLS and self._controls:
+            self._controls -= 1
         if tag == "title":
             self._in_title = False
         elif tag in self.SKIP and self._skip:
@@ -835,7 +998,7 @@ class _TextExtractor(HTMLParser):
     def handle_data(self, data):
         if self._in_title:
             self.title += data
-        elif not self._skip:
+        elif not (self._skip or self._in_head or self._controls):
             self._add(re.sub(r"\s+", " ", data))  # line breaks come from block tags only
 
 
@@ -847,6 +1010,8 @@ def html_to_text(html: str) -> str:
     lines = (" ".join(line.split()).removeprefix("| ") for line in text.splitlines())
     body = "\n".join(line for line in lines if line)
     title = " ".join(p.title.split())
+    if not body and html.strip():
+        body = "(no readable text on this page: it may need JavaScript, so its content is unknown)"
     return f"Title: {title}\n{body}" if title else body
 
 
@@ -882,7 +1047,7 @@ def _vouched_urls() -> set[str]:
     """Noted addresses other than those declaring a `get=ask` service: the line naming a service does not vouch for it."""
     if not NOTES.exists():
         return set()
-    lines = [ln for ln in NOTES.read_text().splitlines() if not re.match(r"^- \w+: https?://.* \| get=(?!free\b)", ln)]
+    lines = [ln for ln in NOTES.read_text(encoding="utf-8").splitlines() if not re.match(r"^- \w+: https?://.* \| get=(?!free\b)", ln)]
     return {u.rstrip(".,;:)]>`'\"") for u in re.findall(r"https?://\S+", "\n".join(lines))}
 
 
@@ -899,7 +1064,7 @@ def _noted_urls() -> set[str]:
     """Every full address written anywhere in notes.md, without the punctuation of the sentence around it."""
     if not NOTES.exists():
         return set()
-    return {u.rstrip(".,;:)]>`'\"") for u in re.findall(r"https?://\S+", NOTES.read_text())}
+    return {u.rstrip(".,;:)]>`'\"") for u in re.findall(r"https?://\S+", NOTES.read_text(encoding="utf-8"))}
 
 
 def _web_declined(desc: str, url: str = "", body: bool = False) -> bool:
@@ -942,7 +1107,7 @@ def _verify_write(method: str, url: str, data, r: requests.Response) -> str:
         return skipped
     try:
         if method == "DELETE":
-            check = requests.get(url, headers=headers, timeout=10, hooks=_redirect_hooks())
+            check = _capped(requests.get(url, headers=headers, timeout=10, stream=True, hooks=_redirect_hooks()))
             if check.status_code == 404:
                 return " (verified: now returns 404)"
             return f" (WARNING: a follow-up GET still returns HTTP {check.status_code} — may not actually be deleted)"
@@ -961,7 +1126,7 @@ def _verify_write(method: str, url: str, data, r: requests.Response) -> str:
             target = urljoin(url, target)
             if _get_asks(target):
                 return skipped
-            check = requests.get(target, headers=headers, timeout=10, hooks=_redirect_hooks())
+            check = _capped(requests.get(target, headers=headers, timeout=10, stream=True, hooks=_redirect_hooks()))
             if check.status_code // 100 != 2:
                 return f" (WARNING: created but a follow-up GET to {target} returned HTTP {check.status_code})"
             note = " (verified: now exists"
@@ -976,7 +1141,7 @@ def _verify_write(method: str, url: str, data, r: requests.Response) -> str:
             return note + ")"
 
         if method in ("PUT", "PATCH"):
-            check = requests.get(url, headers=headers, timeout=10, hooks=_redirect_hooks())
+            check = _capped(requests.get(url, headers=headers, timeout=10, stream=True, hooks=_redirect_hooks()))
             if check.status_code // 100 != 2:
                 return f" (WARNING: a follow-up GET returned HTTP {check.status_code} — may not have taken effect)"
             if isinstance(data, dict):
@@ -1071,7 +1236,8 @@ def http_request(method: str, url: str, body: str = "") -> str:
     try:
         headers = {"User-Agent": USER_AGENT, **_auth_headers(url)}  # some sites refuse requests without one
         # A redirect could lead a restricted run away from the service it was allowed to reach.
-        r = requests.request(method, url, json=data, headers=headers, timeout=30, allow_redirects=_follow_redirects(url), hooks=_redirect_hooks())
+        r = _capped(requests.request(method, url, json=data, headers=headers, timeout=30, stream=True,
+                                     allow_redirects=_follow_redirects(url), hooks=_redirect_hooks()))
     except requests.RequestException as exc:
         if method != "GET":
             ACTIONS.append(f"{method} {url} -> outcome unknown ({type(exc).__name__})")
@@ -1081,7 +1247,7 @@ def http_request(method: str, url: str, body: str = "") -> str:
     _log("http", method=method, url=url, status=r.status_code)
     if _looks_like_html(r) and not _is_service(url):
         # An ordinary web page: give the model its text, not the markup.
-        head = f"HTTP {r.status_code} (web page converted to text)\n"
+        head = f"HTTP {r.status_code} (web page converted to text){_cut_note(r)}\n"
         page = _redact(html_to_text(r.text))
         if len(head) + len(page) <= MAX_OUT:
             return head + page
@@ -1094,7 +1260,7 @@ def http_request(method: str, url: str, body: str = "") -> str:
             "The path is probably wrong, so this is NOT an answer. Do not read anything into the page. "
             "Find the real endpoint (see the api-discovery skill)."
         )
-    return _clip(_redact(f"HTTP {r.status_code}\n{r.text}"))
+    return _clip(_redact(f"HTTP {r.status_code}{_cut_note(r)}\n{r.text}"))
 
 
 def _trim_to_query(text: str, query: str, max_chars: int = 2500, offset: int = 0) -> tuple[str, int]:
@@ -1189,7 +1355,8 @@ def fetch_page(url: str, query: str = "", offset: int = 0) -> str:
         return _declined()
     try:
         headers = {"User-Agent": USER_AGENT, **_auth_headers(url)}
-        r = requests.get(url, headers=headers, timeout=30, allow_redirects=_follow_redirects(url), hooks=_redirect_hooks())
+        r = _capped(requests.get(url, headers=headers, timeout=30, stream=True, allow_redirects=_follow_redirects(url),
+                                 hooks=_redirect_hooks()))
     except requests.RequestException as exc:
         _log("fetch_page", url=url, query=query, status="error", hits=0, result=f"error ({type(exc).__name__})")
         return _clip(_redact(f"ERROR: {exc}"))
@@ -1207,6 +1374,8 @@ def fetch_page(url: str, query: str = "", offset: int = 0) -> str:
         )
     text = html_to_text(r.text) if _looks_like_html(r) else r.text
     shown, hits = _trim_to_query(_redact(text), query, offset=offset)
+    if _cut_note(r):
+        shown = f"[{_cut_note(r).strip(' ()')}]\n{shown}"
     result = shown
     _log("fetch_page", url=url, query=query, offset=offset, status=r.status_code, hits=hits,
          result=f"{hits} hits" if query.strip() else f"{len(result)} chars", text=shown[:LOG_FETCHED])
@@ -1398,7 +1567,11 @@ def openapi_search(spec_url: str, keyword: str = "") -> str:
         if _web_declined(f"openapi_search {_visible(spec_url, one_line=True)}", spec_url):
             return _declined()
         try:
-            r = requests.get(spec_url, timeout=30, allow_redirects=_follow_redirects(spec_url), hooks=_redirect_hooks())
+            r = _capped(requests.get(spec_url, timeout=30, stream=True, allow_redirects=_follow_redirects(spec_url),
+                                     hooks=_redirect_hooks()), SPEC_MAX_BYTES)
+            if _cut_note(r):
+                _log("openapi_search", spec_url=spec_url, keyword=keyword, result=f"error:{_cut_note(r)}")
+                return f"ERROR: {spec_url} could not be read whole{_cut_note(r)}. Call the API itself with http_request instead."
             _SPECS[spec_url] = r.json()
         except (requests.RequestException, ValueError) as exc:
             _log("openapi_search", spec_url=spec_url, keyword=keyword, result=f"error: not a spec ({type(exc).__name__})")
@@ -1454,7 +1627,7 @@ def read_file(path: str, offset: int = 0) -> str:
         _log("read_file", path=path, result="declined")
         return _declined()
     try:
-        content = p.read_text()
+        content = p.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         _log("read_file", path=path, result=f"error ({type(exc).__name__})")
         return f"ERROR: {exc}{_missing_hint(path)}"
@@ -1471,6 +1644,19 @@ def _size(n: int) -> str:
 
 
 LIST_DIR_MAX = 200
+
+
+def _entry_line(e: Path) -> str:
+    """One list_dir line. An entry that cannot be read is still listed: it must not hide the others (#180)."""
+    if e.is_dir():
+        try:
+            return f"{e.name}/  folder, {sum(1 for _ in e.iterdir())} items"
+        except OSError:
+            return f"{e.name}/  folder, contents not readable"
+    try:
+        return f"{e.name}  {_size(e.stat().st_size)}"
+    except OSError:
+        return f"{e.name}  {'broken link' if e.is_symlink() else 'not readable'}"
 
 
 @tool
@@ -1490,12 +1676,7 @@ def list_dir(path: str = ".") -> str:
         return _declined()
     try:
         entries = sorted(p.iterdir(), key=lambda e: (not e.is_dir(), e.name.lower()))
-        lines = []
-        for e in entries[:LIST_DIR_MAX]:
-            if e.is_dir():
-                lines.append(f"{e.name}/  folder, {sum(1 for _ in e.iterdir())} items")
-            else:
-                lines.append(f"{e.name}  {_size(e.stat().st_size)}")
+        lines = [_entry_line(e) for e in entries[:LIST_DIR_MAX]]
     except OSError as exc:
         _log("list_dir", path=path, result=f"error ({type(exc).__name__})")
         return f"ERROR: {exc}{_missing_hint(path)}"
@@ -1554,7 +1735,7 @@ def write_file(path: str, text: str) -> str:
     saved_undo, undo_reason = _save_undo(p)
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text)
+        p.write_text(text, encoding="utf-8")
     except OSError as exc:
         _log("write_file", path=path, chars=len(text), result=f"error ({type(exc).__name__})")
         ACTIONS.append(f"write failed: {p}")
@@ -1675,7 +1856,7 @@ def list_skills() -> str:
     _log("list_skills", result=f"{len(files)} skills")
     if not files:
         return "No skills saved yet."
-    return _redact("\n".join(f"{f.stem}: {(f.read_text().splitlines() or [''])[0].lstrip('# ')}" for f in files))
+    return _redact("\n".join(f"{f.stem}: {(f.read_text(encoding='utf-8').splitlines() or [''])[0].lstrip('# ')}" for f in files))
 
 
 @tool
@@ -1690,7 +1871,7 @@ def read_skill(name: str) -> str:
         _log("read_skill", name=name, result="not found")
         return "No such skill. Call list_skills."
     try:
-        content = p.read_text()
+        content = p.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         _log("read_skill", name=name, result=f"error ({type(exc).__name__})")
         raise
@@ -1719,7 +1900,7 @@ def write_skill(name: str, text: str) -> str:
     saved_undo, undo_reason = _save_undo(p)
     try:
         SKILLS.mkdir(exist_ok=True)
-        p.write_text(_redact(text))
+        p.write_text(_redact(text), encoding="utf-8")
     except OSError as exc:
         _log("write_skill", name=name, chars=len(text), result=f"error ({type(exc).__name__})")
         raise
@@ -1754,14 +1935,14 @@ def remember(fact: str) -> str:
     entry = clean_fact if clean_fact.startswith("- ") else f"- {clean_fact}"
     try:
         if MEMORY.exists():
-            text = MEMORY.read_text()
+            text = MEMORY.read_text(encoding="utf-8")
             if text and not text.endswith("\n"):
                 text += "\n"
             text += entry + "\n"
         else:
             text = f"# Memory\n\n{entry}\n"
         MEMORY.parent.mkdir(parents=True, exist_ok=True)
-        MEMORY.write_text(text)
+        MEMORY.write_text(text, encoding="utf-8")
     except OSError as exc:
         ACTIONS.append(f"remember failed: {clean_fact}")
         return f"ERROR: could not save memory ({exc})"
@@ -1782,7 +1963,7 @@ def recall(query: str = "") -> str:
         _log("recall", query=query, hits=0, result="no memory file")
         return "No memories saved yet."
     try:
-        raw = MEMORY.read_text().strip()
+        raw = MEMORY.read_text(encoding="utf-8").strip()
     except OSError as exc:
         _log("recall", query=query, hits=0, result=f"error ({type(exc).__name__})")
         return f"ERROR: {exc}"
@@ -1890,10 +2071,10 @@ def _skill_list_line(listed: list[tuple[str, str]]) -> str:
 
 def instruction_sections() -> list[tuple[str, str]]:
     """SmolPaw's part of the system prompt as (name, text) sections, in order (the prompt budget test sizes each)."""
-    notes = NOTES.read_text() if NOTES.exists() else "(no notes.md found)"
+    notes = NOTES.read_text(encoding="utf-8") if NOTES.exists() else "(no notes.md found)"
     inline, listed = [], []
     for f in sorted(SKILLS.glob("*.md")) if SKILLS.exists() else []:
-        text = f.read_text()
+        text = f.read_text(encoding="utf-8")
         (inline if len(text) <= INLINE_SKILL_MAX else listed).append((f.stem, text))
     parts = [("guidance", GUIDANCE), ("home folder", f"Home folder: {Path.home()}. Shell commands start in workspace/. File tools take paths relative to workspace/; you can reach the home folder, e.g. Downloads, by full path or ~ (the user is asked first)."), ("notes.md", f"--- notes.md ---\n{notes}")]
     parts += [(f"skill: {name}", f"--- skill: {name} ---\n{text}") for name, text in inline]

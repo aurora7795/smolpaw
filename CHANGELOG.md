@@ -5,9 +5,19 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 ## [Unreleased]
 
 ### Added
+- A warning at start, and when reviewing an edit on the web page, for `notes.md` lines that look like a service or device but are not read as one, and for options that will not work. No prompt cost ([#187](https://github.com/aurora7795/smolpaw/issues/187)).
+- `tests/run_all.py` runs every test file and exits 1 if one fails; GitHub Actions runs it on Linux and macOS for each push to `main` ([#189](https://github.com/aurora7795/smolpaw/issues/189)).
 - `SMOLPAW_OLLAMA_URL` and `SMOLPAW_LMSTUDIO_URL` point SmolPaw at a model server on another machine ([#174](https://github.com/aurora7795/smolpaw/issues/174)). A non-local server prints a warning at start (and a second for plain `http` to a non-private host). It does not change the prompt. Tested with unit tests only; no run against a real remote server. `web.py` and the eval scripts skip the local `lms` unload for a remote LM Studio, and warnings print at start only, not when switching backend in the web page.
 
 ### Fixed
+- README: the default system prompt style, today's prompt size, the note that `notes.md` cannot be edited from the page, and the file layout. Removed the empty `eb.py` ([#191](https://github.com/aurora7795/smolpaw/issues/191)).
+- Text files are read and written as UTF-8 whatever the system's encoding, and a run log's name no longer holds the `:` of an Ollama tag, which Windows does not allow. Two runs of a model in the same second get a log each. Not yet tried on Windows ([#186](https://github.com/aurora7795/smolpaw/issues/186)).
+- Switching a schedule back on ran it within 30 seconds if its time had passed while it was off. Its next run is now worked out from the moment it is switched on ([#185](https://github.com/aurora7795/smolpaw/issues/185)).
+- An endless reply (such as an event stream) or a very large one could hold a run for good, out of reach of Stop and of the schedule time limit. A reply is now cut after 60 seconds or 5 MB (20 MB for an API spec) and marked `incomplete reply` ([#182](https://github.com/aurora7795/smolpaw/issues/182)).
+- `list_dir` failed on a whole folder when one entry was a broken link or a folder without read permission. Such entries are now listed as `broken link` or `contents not readable` ([#180](https://github.com/aurora7795/smolpaw/issues/180)).
+- Shell commands no longer read the terminal's input. A read-only `cat`, `grep`, `head` or `wc` that names no file gets an `ERROR:` saying so, instead of swallowing what the user types. A command that needs typed input, such as `sudo` asking for a password, now fails instead of waiting ([#179](https://github.com/aurora7795/smolpaw/issues/179)).
+- A shell command that hits the 60 second limit is stopped together with everything it started; before, only the first process was. On Windows it is still only the first ([#181](https://github.com/aurora7795/smolpaw/issues/181)).
+- Web pages wrapped in one `<form>`, or with no closing `</head>`, reached the model as a title and nothing else. Their text is now kept (form buttons, menus and text boxes are still left out), and a page with no readable text says so ([#178](https://github.com/aurora7795/smolpaw/issues/178)).
 - A declined `run_shell` action now names its command in the `[Harness says]` summary and in the `(approving: ...)` reminder on long prompts; both kept only the first line ([#172](https://github.com/aurora7795/smolpaw/issues/172)).
 - `setup.sh` changes to its own folder before removing `.venv`, installs from `requirements.txt` (so the minimum versions apply) and is a bash script with platform-neutral messages ([#173](https://github.com/aurora7795/smolpaw/issues/173)).
 - `list_dir` and `read_file` on a path missing under `workspace/` but present one level up (for example `skills`) now say `Did you mean ../skills?`, so the model stops reporting the folder as absent ([#175](https://github.com/aurora7795/smolpaw/issues/175)). One run showed the failure; the fix is covered by unit tests only, not measured in an eval.
@@ -39,6 +49,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - `tests/screen_model.py` prints and saves a speed estimate once a model has loaded (load time, first token of SmolPaw's first call, decode tok/s; one sample each), so models that fail the screen get speed figures too. It never affects pass or fail.
 
 ### Changed
+- `setup.sh` installs exact versions from the new `requirements.lock`, `requirements.txt` has upper bounds and lists `requests`, `urllib3` and `PyYAML`, and eval logs record the smolagents version ([#190](https://github.com/aurora7795/smolpaw/issues/190)).
 
 - SmolPaw no longer has a built-in model or backend, so a fresh download does not assume Gemma on Ollama. Without `--backend` and `--model` it reads `SMOLPAW_BACKEND` and `SMOLPAW_MODEL` from `.env`, else uses the only model the local servers list, else asks (terminal) or stops with the list (`-p`, `web.py`). If you relied on the old default, set the two lines in `.env`.
 - Tested "(the path, not the id)" on path fields in the hint (#159) at 40 runs per model per arm on the hard fake Radarr: Gemma 36→38/40, Qwen 12→13/40, not beyond noise; merged anyway at the owner's decision, without meeting the gate (RESULTS.md).

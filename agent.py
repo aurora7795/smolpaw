@@ -299,7 +299,7 @@ def load_env(path: str = ".env") -> None:
     p = Path(__file__).parent / path
     if not p.exists():
         return
-    for line in p.read_text().splitlines():
+    for line in p.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
             k, v = line.split("=", 1)
@@ -317,8 +317,8 @@ def env_max_tokens() -> int | None:
 
 
 # The smolagents tool-calling prompt prints every tool again as text and carries notional examples and text-blob
-# instructions; the tools already go out as native schemas, so the compact style drops all of that (#125). It is the
-# default; SMOLPAW_SYSTEM_PROMPT=default brings smolagents' own prompt back, for comparison.
+# instructions; the tools already go out as native schemas, so the compact styles drop all of that (#125).
+# compact-final, below, is the default (#130); SMOLPAW_SYSTEM_PROMPT=default brings smolagents' own prompt back, for comparison.
 COMPACT_SYSTEM_PROMPT = """You are an assistant that solves the user's task by calling tools. After each call you get its result; use it to choose the next call. Finish by calling final_answer with your answer: it is the only way to end.
 {%- if custom_instructions %}
 
@@ -348,7 +348,7 @@ def prompt_templates_for(style: str) -> dict | None:
         return None
     import yaml
     from importlib.resources import files
-    templates = yaml.safe_load(files("smolagents.prompts").joinpath("toolcalling_agent.yaml").read_text())
+    templates = yaml.safe_load(files("smolagents.prompts").joinpath("toolcalling_agent.yaml").read_text(encoding="utf-8"))
     templates["system_prompt"] = COMPACT_FINAL_SYSTEM_PROMPT if style == "compact-final" else COMPACT_SYSTEM_PROMPT
     return templates
 
@@ -638,6 +638,9 @@ def main() -> None:
             print(f"[Warning] {line}", file=sys.stderr)
     except NoModel as exc:
         sys.exit(f"[Error] {exc}")
+    if args.tools == "generic" and not args.text:
+        for line in generic_tools.notes_problems():
+            print(f"[Warning] {line}", file=sys.stderr)
     max_steps = args.max_steps or int(os.environ.get("MAX_STEPS", MAX_STEPS))
 
     if args.prompt is not None:

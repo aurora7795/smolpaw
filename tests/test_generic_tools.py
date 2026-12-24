@@ -166,11 +166,11 @@ def _raise_oserror(*a, **k):
     raise FileNotFoundError("[WinError 2] The system cannot find the file specified")
 
 
-g.subprocess.run = _raise_oserror
+_real_popen, g.subprocess.Popen = g.subprocess.Popen, _raise_oserror
 res = g.run_shell("ls")
 check("a command that cannot run returns a clean ERROR instead of crashing",
       res.startswith("ERROR") and "could not run" in res)
-g.subprocess.run = saved_run
+g.subprocess.Popen, g.subprocess.run = _real_popen, saved_run
 prompts.clear()  # the "rm something" confirm above isn't what later "was anything asked?" checks care about
 
 # files
