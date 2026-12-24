@@ -35,6 +35,7 @@ from urllib.parse import parse_qsl, urljoin, urlparse
 
 import requests
 import remote_readonly
+import urllib3
 import secret_store
 from smolagents import tool
 
@@ -817,6 +818,46 @@ def ssh_run(device: str, command: str) -> str:
 
 # --- http -------------------------------------------------------------------------
 
+HTTP_DEADLINE = 60.0  # seconds for a whole reply; the timeout= of requests only limits each wait for more data
+HTTP_MAX_BYTES = 5_000_000
+SPEC_MAX_BYTES = 20_000_000
+
+
+def _capped(r: requests.Response, cap: int | None = None) -> requests.Response:
+    """Read the body of a stream=True reply up to HTTP_DEADLINE and `cap` bytes, then close it (#182).
+
+    An endless reply (an event stream) or a huge download would otherwise hold the run where neither Stop nor the
+    schedule time limit can end it. `r.cut` says why a body is incomplete; it is unset when all of it arrived.
+    """
+    if not isinstance(r, requests.Response):  # a test's stand-in
+        return r
+    cap = cap or HTTP_MAX_BYTES
+    deadline = time.monotonic() + HTTP_DEADLINE
+    chunks, size = [], 0
+    try:
+        while chunk := r.raw.read1(65_536, decode_content=True):
+            chunks.append(chunk)
+            size += len(chunk)
+            if size > cap:
+                r.cut = f"cut at {cap // 1_000_000} MB"
+                break
+            if time.monotonic() > deadline:
+                r.cut = f"still arriving after {HTTP_DEADLINE:.0f}s, so cut"
+                break
+    except urllib3.exceptions.HTTPError as exc:
+        raise requests.ConnectionError(exc) from exc
+    finally:
+        r.close()
+    r._content, r._content_consumed = b"".join(chunks)[:cap], True
+    return r
+
+
+def _cut_note(r: requests.Response) -> str:
+    """" (incomplete: ...)" for a reply _capped() cut short, else ""."""
+    why = getattr(r, "cut", "")
+    return f" (incomplete reply: {why})" if why else ""
+
+
 def _auth_headers(url: str) -> dict[str, str]:
     u = urlparse(url)
     for svc in services().values():
@@ -1015,7 +1056,7 @@ def _verify_write(method: str, url: str, data, r: requests.Response) -> str:
         return skipped
     try:
         if method == "DELETE":
-            check = requests.get(url, headers=headers, timeout=10, hooks=_redirect_hooks())
+            check = _capped(requests.get(url, headers=headers, timeout=10, stream=True, hooks=_redirect_hooks()))
             if check.status_code == 404:
                 return " (verified: now returns 404)"
             return f" (WARNING: a follow-up GET still returns HTTP {check.status_code} — may not actually be deleted)"
@@ -1034,7 +1075,7 @@ def _verify_write(method: str, url: str, data, r: requests.Response) -> str:
             target = urljoin(url, target)
             if _get_asks(target):
                 return skipped
-            check = requests.get(target, headers=headers, timeout=10, hooks=_redirect_hooks())
+            check = _capped(requests.get(target, headers=headers, timeout=10, stream=True, hooks=_redirect_hooks()))
             if check.status_code // 100 != 2:
                 return f" (WARNING: created but a follow-up GET to {target} returned HTTP {check.status_code})"
             note = " (verified: now exists"
@@ -1049,7 +1090,7 @@ def _verify_write(method: str, url: str, data, r: requests.Response) -> str:
             return note + ")"
 
         if method in ("PUT", "PATCH"):
-            check = requests.get(url, headers=headers, timeout=10, hooks=_redirect_hooks())
+            check = _capped(requests.get(url, headers=headers, timeout=10, stream=True, hooks=_redirect_hooks()))
             if check.status_code // 100 != 2:
                 return f" (WARNING: a follow-up GET returned HTTP {check.status_code} — may not have taken effect)"
             if isinstance(data, dict):
@@ -1144,7 +1185,8 @@ def http_request(method: str, url: str, body: str = "") -> str:
     try:
         headers = {"User-Agent": USER_AGENT, **_auth_headers(url)}  # some sites refuse requests without one
         # A redirect could lead a restricted run away from the service it was allowed to reach.
-        r = requests.request(method, url, json=data, headers=headers, timeout=30, allow_redirects=_follow_redirects(url), hooks=_redirect_hooks())
+        r = _capped(requests.request(method, url, json=data, headers=headers, timeout=30, stream=True,
+                                     allow_redirects=_follow_redirects(url), hooks=_redirect_hooks()))
     except requests.RequestException as exc:
         if method != "GET":
             ACTIONS.append(f"{method} {url} -> outcome unknown ({type(exc).__name__})")
@@ -1154,7 +1196,7 @@ def http_request(method: str, url: str, body: str = "") -> str:
     _log("http", method=method, url=url, status=r.status_code)
     if _looks_like_html(r) and not _is_service(url):
         # An ordinary web page: give the model its text, not the markup.
-        head = f"HTTP {r.status_code} (web page converted to text)\n"
+        head = f"HTTP {r.status_code} (web page converted to text){_cut_note(r)}\n"
         page = _redact(html_to_text(r.text))
         if len(head) + len(page) <= MAX_OUT:
             return head + page
@@ -1167,7 +1209,7 @@ def http_request(method: str, url: str, body: str = "") -> str:
             "The path is probably wrong, so this is NOT an answer. Do not read anything into the page. "
             "Find the real endpoint (see the api-discovery skill)."
         )
-    return _clip(_redact(f"HTTP {r.status_code}\n{r.text}"))
+    return _clip(_redact(f"HTTP {r.status_code}{_cut_note(r)}\n{r.text}"))
 
 
 def _trim_to_query(text: str, query: str, max_chars: int = 2500, offset: int = 0) -> tuple[str, int]:
@@ -1262,7 +1304,8 @@ def fetch_page(url: str, query: str = "", offset: int = 0) -> str:
         return _declined()
     try:
         headers = {"User-Agent": USER_AGENT, **_auth_headers(url)}
-        r = requests.get(url, headers=headers, timeout=30, allow_redirects=_follow_redirects(url), hooks=_redirect_hooks())
+        r = _capped(requests.get(url, headers=headers, timeout=30, stream=True, allow_redirects=_follow_redirects(url),
+                                 hooks=_redirect_hooks()))
     except requests.RequestException as exc:
         _log("fetch_page", url=url, query=query, status="error", hits=0, result=f"error ({type(exc).__name__})")
         return _clip(_redact(f"ERROR: {exc}"))
@@ -1280,6 +1323,8 @@ def fetch_page(url: str, query: str = "", offset: int = 0) -> str:
         )
     text = html_to_text(r.text) if _looks_like_html(r) else r.text
     shown, hits = _trim_to_query(_redact(text), query, offset=offset)
+    if _cut_note(r):
+        shown = f"[{_cut_note(r).strip(' ()')}]\n{shown}"
     result = shown
     _log("fetch_page", url=url, query=query, offset=offset, status=r.status_code, hits=hits,
          result=f"{hits} hits" if query.strip() else f"{len(result)} chars", text=shown[:LOG_FETCHED])
@@ -1471,7 +1516,11 @@ def openapi_search(spec_url: str, keyword: str = "") -> str:
         if _web_declined(f"openapi_search {_visible(spec_url, one_line=True)}", spec_url):
             return _declined()
         try:
-            r = requests.get(spec_url, timeout=30, allow_redirects=_follow_redirects(spec_url), hooks=_redirect_hooks())
+            r = _capped(requests.get(spec_url, timeout=30, stream=True, allow_redirects=_follow_redirects(spec_url),
+                                     hooks=_redirect_hooks()), SPEC_MAX_BYTES)
+            if _cut_note(r):
+                _log("openapi_search", spec_url=spec_url, keyword=keyword, result=f"error:{_cut_note(r)}")
+                return f"ERROR: {spec_url} could not be read whole{_cut_note(r)}. Call the API itself with http_request instead."
             _SPECS[spec_url] = r.json()
         except (requests.RequestException, ValueError) as exc:
             _log("openapi_search", spec_url=spec_url, keyword=keyword, result=f"error: not a spec ({type(exc).__name__})")

@@ -89,3 +89,61 @@ check("an unreadable folder is listed as one", "private/  folder, contents not r
 check("the other entries are still there", "a.txt  6 B" in listing)
 check("a missing folder is still an error", g.list_dir("nope").startswith("ERROR"))
 
+# --- #182: a reply that never ends, or is far too big, is cut ---
+import gzip  # noqa: E402
+
+
+class Site(BaseHTTPRequestHandler):
+    def log_message(self, *args) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        self.send_response(200)
+        kind = "text/html" if self.path == "/page" else "application/json"
+        self.send_header("Content-Type", kind)
+        if self.path == "/gzip":
+            data = gzip.compress(b'{"zipped": "yes"}')
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            for i in range(len(data)):  # a byte at a time: an early read must not pass for the end
+                self.wfile.write(data[i:i + 1])
+                self.wfile.flush()
+            return
+        self.end_headers()
+        try:
+            if self.path == "/big":
+                for _ in range(400):
+                    self.wfile.write(b"x" * 1000)
+                return
+            for _ in range(200):
+                self.wfile.write(b"<p>tick</p>\n")
+                self.wfile.flush()
+                time.sleep(0.05)
+        except OSError:
+            pass
+
+
+site = ThreadingHTTPServer(("127.0.0.1", 0), Site)
+site.daemon_threads = True
+threading.Thread(target=site.serve_forever, daemon=True).start()
+base = f"http://127.0.0.1:{site.server_port}"
+g.NOTES.write_text(f"- site: {base}\n- the page: {base}/page\n")
+g.HTTP_DEADLINE = 0.5
+began = time.monotonic()
+out = g.http_request("GET", f"{base}/events")
+check("an endless reply returns what arrived, marked incomplete", "tick" in out and "incomplete reply: still arriving" in out)
+g.CONFIRM = lambda desc: True
+check("openapi_search reports an endless spec", "could not be read whole" in g.openapi_search(f"{base}/spec"))
+other = base.replace("127.0.0.1", "localhost")  # not the noted address, so its pages are read as web pages
+out = g.fetch_page(f"{other}/page")
+check("fetch_page marks an endless page", "tick" in out and "incomplete reply" in out)
+check("each came back near the limit", time.monotonic() - began < 5)
+g.HTTP_DEADLINE, g.HTTP_MAX_BYTES = 60.0, 50_000
+check("a huge reply is cut", "incomplete reply: cut at" in g.http_request("GET", f"{base}/big"))
+g.HTTP_MAX_BYTES = 5_000_000
+out = g.http_request("GET", f"{base}/gzip")
+check("a compressed reply that trickles in is read whole", out == 'HTTP 200\n{"zipped": "yes"}')
+g.CONFIRM = lambda desc: False
+site.shutdown()
+
