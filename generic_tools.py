@@ -1087,6 +1087,11 @@ def _diff_fields(sent: dict, got: dict) -> list[str]:
     return [f"{k}: sent {v!r}, got {got[k]!r}" for k, v in sent.items() if k in got and got[k] != v]
 
 
+def _same_place(a: str, b: str) -> bool:
+    """Whether two addresses are the same scheme, machine and port."""
+    return urlparse(a).scheme.lower() == urlparse(b).scheme.lower() and _host_port(a) is not None and _host_port(a) == _host_port(b)
+
+
 def _web_restricted() -> bool:
     """Nobody is watching and web access was not allowed: only services in the notes may be reached (#151)."""
     return UNATTENDED and not UNATTENDED_WEB
@@ -1152,7 +1157,7 @@ def _web_declined(desc: str, url: str = "", body: bool = False) -> bool:
 
 def _follow_redirects(url: str) -> bool:
     """A service must not be able to send an unprompted read elsewhere; an address the user approved may redirect."""
-    if _get_asks(url):
+    if _get_asks(url) or _auth_headers(url):  # requests keeps a custom key header when a redirect changes host (#177)
         return False
     if UNATTENDED:
         return UNATTENDED_WEB
@@ -1170,11 +1175,14 @@ def _verify_write(method: str, url: str, data, r: requests.Response) -> str:
         return ""
     headers = _auth_headers(url)
     skipped = " (not verified: this service asks before a GET)"
+    moved = " (not verified: the follow-up GET was redirected, which is not followed)"
     if method != "POST" and _get_asks(url):
         return skipped
     try:
         if method == "DELETE":
-            check = _capped(requests.get(url, headers=headers, timeout=10, stream=True, hooks=_redirect_hooks()))
+            check = _capped(requests.get(url, headers=headers, timeout=10, stream=True, allow_redirects=False))
+            if check.is_redirect:
+                return moved
             if check.status_code == 404:
                 return " (verified: now returns 404)"
             return f" (WARNING: a follow-up GET still returns HTTP {check.status_code} — may not actually be deleted)"
@@ -1191,9 +1199,13 @@ def _verify_write(method: str, url: str, data, r: requests.Response) -> str:
             if not target:
                 return " (not verified: no Location header or id in the response)"
             target = urljoin(url, target)
+            if not _same_place(url, target):  # nobody approved that address, and the key is not for it (#177)
+                return " (not verified: the new item's address is on another server)"
             if _get_asks(target):
                 return skipped
-            check = _capped(requests.get(target, headers=headers, timeout=10, stream=True, hooks=_redirect_hooks()))
+            check = _capped(requests.get(target, headers=headers, timeout=10, stream=True, allow_redirects=False))
+            if check.is_redirect:
+                return moved
             if check.status_code // 100 != 2:
                 return f" (WARNING: created but a follow-up GET to {target} returned HTTP {check.status_code})"
             note = " (verified: now exists"
@@ -1204,11 +1216,13 @@ def _verify_write(method: str, url: str, data, r: requests.Response) -> str:
                     got = None
                 if isinstance(got, dict):
                     diffs = _diff_fields(data, got)
-                    note += f", but mismatched: {'; '.join(diffs)}" if diffs else ", fields match"
+                    note += f", but mismatched: {'; '.join(diffs)}" if diffs else ", fields match" if data.keys() & got.keys() else ""
             return note + ")"
 
         if method in ("PUT", "PATCH"):
-            check = _capped(requests.get(url, headers=headers, timeout=10, stream=True, hooks=_redirect_hooks()))
+            check = _capped(requests.get(url, headers=headers, timeout=10, stream=True, allow_redirects=False))
+            if check.is_redirect:
+                return moved
             if check.status_code // 100 != 2:
                 return f" (WARNING: a follow-up GET returned HTTP {check.status_code} — may not have taken effect)"
             if isinstance(data, dict):
@@ -1218,7 +1232,8 @@ def _verify_write(method: str, url: str, data, r: requests.Response) -> str:
                     got = None
                 if isinstance(got, dict):
                     diffs = _diff_fields(data, got)
-                    return f" (mismatched: {'; '.join(diffs)})" if diffs else " (verified: fields match)"
+                    if diffs or data.keys() & got.keys():
+                        return f" (mismatched: {'; '.join(diffs)})" if diffs else " (verified: fields match)"
             return " (verified: still exists)"
     except requests.RequestException as exc:
         return f" (could not verify: {type(exc).__name__})"

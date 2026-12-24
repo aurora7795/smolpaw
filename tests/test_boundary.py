@@ -75,3 +75,82 @@ check("a recursive grep asks when a link leads out", g.run_shell("grep -R TOKEN 
 (g.WORKSPACE / "out").unlink()
 check(".ENV is as blocked as .env", g.read_file("../.ENV").startswith("BLOCKED") and g.write_file(".Env", "x").startswith("BLOCKED"))
 
+# --- #177: a service's key stays with the service ---
+KEY = "invented-service-key-123"
+os.environ["BT_KEY"] = KEY
+elsewhere: list[tuple[str, str | None]] = []
+
+
+class Other(BaseHTTPRequestHandler):
+    def log_message(self, *args) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        elsewhere.append((self.path, self.headers.get("X-Api-Key") or self.headers.get("Authorization")))
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"id": 1}')
+
+
+class Service(Other):
+    location = ""
+    seen: list[tuple[str, str | None]] = []
+
+    def _reply(self, code: int, body: bytes = b"{}", location: str = "") -> None:
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.send_response(code)
+        if location:
+            self.send_header("Location", location)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self) -> None:
+        self._reply(201, location=Service.location)
+
+    def do_PUT(self) -> None:
+        self._reply(200)
+
+    do_DELETE = do_PUT
+
+    def do_GET(self) -> None:
+        Service.seen.append((self.path, self.headers.get("X-Api-Key") or self.headers.get("Authorization")))
+        if self.path.startswith("/moved"):
+            return self._reply(302, location=f"{other}/redirected")
+        self._reply(200, b'{"name": "x"}' if self.path == "/items/1" else b'{"unrelated": 1}')
+
+
+def start(handler) -> str:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{server.server_port}"
+
+
+other, service = start(Other), start(Service)
+g.NOTES.write_text(f"- svc: {service} | key_env=BT_KEY\n")
+say(True)
+
+
+def outcome(method: str, path: str) -> str:
+    g.ACTIONS.clear()
+    g.http_request(method, service + path, '{"name": "x"}')
+    return g.ACTIONS[-1]
+
+
+Service.location = f"{other}/items/1"
+check("a new item's address on another server is not visited", "on another server" in outcome("POST", "/items"))
+Service.location = "/moved/1"
+check("a redirected check is not followed after a POST", "was redirected" in outcome("POST", "/items"))
+check("nor after a PUT", "was redirected" in outcome("PUT", "/moved"))
+check("nor after a DELETE", "was redirected" in outcome("DELETE", "/moved"))
+Service.location = "/items/1"
+check("an ordinary new item is still verified, with the key", "fields match" in outcome("POST", "/items") and Service.seen[-1] == ("/items/1", KEY))
+Service.location = "/items/2"
+check("a reply sharing no field is not called a match", outcome("POST", "/items").endswith("(verified: now exists)"))
+check("nor after a PUT", outcome("PUT", "/items/2").endswith("(verified: still exists)"))
+g.UNATTENDED = g.UNATTENDED_WEB = True
+for call in (lambda: g.http_request("GET", f"{service}/moved"), lambda: g.fetch_page(f"{service}/moved")):
+    call()
+check("with web access allowed, a service with a key still cannot redirect a run", elsewhere == [])
+g.UNATTENDED = g.UNATTENDED_WEB = False
+
