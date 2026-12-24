@@ -154,3 +154,23 @@ for call in (lambda: g.http_request("GET", f"{service}/moved"), lambda: g.fetch_
 check("with web access allowed, a service with a key still cannot redirect a run", elsewhere == [])
 g.UNATTENDED = g.UNATTENDED_WEB = False
 
+# --- #183: a cut never leaves part of a secret ---
+g._log_file = tmp / "cut.jsonl"
+for lead in range(g.LOG_OUT - len(KEY) - 14, g.LOG_OUT):
+    (g.WORKSPACE / "k.txt").write_text("." * lead + KEY)
+    g.run_shell("cat k.txt")
+check("the run log keeps no part of a key", "invented-ser" not in g._log_file.read_text())
+
+
+class Failing(Other):
+    def do_GET(self) -> None:
+        self.send_response(500)
+        self.end_headers()
+        self.wfile.write(b"." * 490 + KEY.encode())
+
+
+failing = start(Failing)
+g.NOTES.write_text(f"- svc: {service} | key_env=BT_KEY\n- bad: {failing}\n")
+check("an error page shows the model no part of a key", "invented" not in g.fetch_page(f"{failing}/x"))
+g._log_file = None
+

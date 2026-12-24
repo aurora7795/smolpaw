@@ -787,9 +787,9 @@ def run_shell(command: str) -> str:
         return f"ERROR: could not run that command ({exc}). It may not exist on this platform."
     if not argv:
         ACTIONS.append(f"shell exit {r.returncode}: {command}")
-    out = f"exit code {r.returncode}\n{r.stdout}{('[stderr] ' + r.stderr) if r.stderr else ''}"
+    out = _redact(f"exit code {r.returncode}\n{r.stdout}{('[stderr] ' + r.stderr) if r.stderr else ''}")  # before any cut (#183)
     _log("shell", command=command, read_only=bool(argv), exit=r.returncode, output=out[:LOG_OUT])
-    result = _clip(_redact(out), command=True)
+    result = _clip(out, command=True)
     _show(f"$ {command}", result)
     return result
 
@@ -927,9 +927,9 @@ def ssh_run(device: str, command: str) -> str:
         _record_ran(device, command, f"exit {r.returncode}")
     else:
         ACTIONS.append(f"ssh {device} exit {r.returncode}: {command}")
-    out = f"exit code {r.returncode}\n{r.stdout}{('[stderr] ' + r.stderr) if r.stderr else ''}"
+    out = _redact(f"exit code {r.returncode}\n{r.stdout}{('[stderr] ' + r.stderr) if r.stderr else ''}")  # before any cut (#183)
     _log("ssh", device=device, command=command, exit=r.returncode, output=out[:LOG_OUT], read_only=read_only)
-    result = _clip(_redact(out), command=True)
+    result = _clip(out, command=True)
     _show(f"ssh {device}: {command}", result)
     return result
 
@@ -1444,7 +1444,7 @@ def fetch_page(url: str, query: str = "", offset: int = 0) -> str:
         return _clip(_redact(f"ERROR: {exc}"))
     if not r.ok:
         _log("fetch_page", url=url, query=query, status=r.status_code, hits=0, result=f"HTTP {r.status_code}")
-        return _clip(_redact(f"HTTP {r.status_code}\n{r.text[:500]}"))
+        return f"HTTP {r.status_code}\n{_redact(r.text)[:500]}"
 
     if _looks_like_html(r) and _is_service(url):
         # A service from the notes answering with HTML means a wrong API path (its web UI), same as http_request.
