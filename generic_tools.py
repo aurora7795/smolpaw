@@ -790,7 +790,9 @@ def _is_service(url: str) -> bool:
 class _TextExtractor(HTMLParser):
     """Collect a page's visible text, one line per block element, keeping <main> apart."""
 
-    SKIP = {"script", "style", "noscript", "svg", "template", "head", "nav", "aside", "footer", "form"}
+    SKIP = {"script", "style", "noscript", "svg", "template", "nav", "aside", "footer"}
+    HEAD = {"title", "meta", "link", "base", "script", "style", "noscript", "template"}  # anything else ends <head>
+    CONTROLS = {"select", "button", "textarea"}  # skipped inside a form; the form's own text may be the whole page (#178)
     BLOCK = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section",
              "article", "header", "footer", "table", "ul", "ol", "pre", "blockquote", "title"}
 
@@ -802,10 +804,21 @@ class _TextExtractor(HTMLParser):
         self.main: list[str] = []
         self.title = ""
         self._skip = 0
+        self._in_head = False
+        self._form = 0
+        self._controls = 0
         self._in_main = 0
         self._in_title = False
 
     def handle_starttag(self, tag, attrs):
+        if tag == "head":
+            self._in_head = True
+        elif tag not in self.HEAD:  # </head> is optional in HTML (#178)
+            self._in_head = False
+        if tag == "form":
+            self._form += 1
+        elif tag in self.CONTROLS and self._form:
+            self._controls += 1
         if tag == "title":
             self._in_title = True
         elif tag in self.SKIP:
@@ -818,6 +831,13 @@ class _TextExtractor(HTMLParser):
             self._add(" | ")  # else a row's cells run together: 202396thOppenheimer
 
     def handle_endtag(self, tag):
+        if tag == "head":
+            self._in_head = False
+        elif tag == "form" and self._form:
+            self._form -= 1
+            self._controls = 0  # an unclosed control must not hide the rest of the page
+        elif tag in self.CONTROLS and self._controls:
+            self._controls -= 1
         if tag == "title":
             self._in_title = False
         elif tag in self.SKIP and self._skip:
@@ -835,7 +855,7 @@ class _TextExtractor(HTMLParser):
     def handle_data(self, data):
         if self._in_title:
             self.title += data
-        elif not self._skip:
+        elif not (self._skip or self._in_head or self._controls):
             self._add(re.sub(r"\s+", " ", data))  # line breaks come from block tags only
 
 
@@ -847,6 +867,8 @@ def html_to_text(html: str) -> str:
     lines = (" ".join(line.split()).removeprefix("| ") for line in text.splitlines())
     body = "\n".join(line for line in lines if line)
     title = " ".join(p.title.split())
+    if not body and html.strip():
+        body = "(no readable text on this page: it may need JavaScript, so its content is unknown)"
     return f"Title: {title}\n{body}" if title else body
 
 
