@@ -5,6 +5,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 ## [Unreleased]
 
 ### Added
+- A schedule can have its own step limit (1 to 50), set when adding or editing it on the web page or through the API; blank uses the default. Unit-tested only, no model run ([#57](https://github.com/aurora7795/smolpaw/issues/57)).
 - A warning at start, and when reviewing an edit on the web page, for `notes.md` lines that look like a service or device but are not read as one, and for options that will not work. No prompt cost ([#187](https://github.com/aurora7795/smolpaw/issues/187)).
 - `tests/run_all.py` runs every test file and exits 1 if one fails; GitHub Actions runs it on Linux and macOS for each push to `main` ([#189](https://github.com/aurora7795/smolpaw/issues/189)).
 - `SMOLPAW_OLLAMA_URL` and `SMOLPAW_LMSTUDIO_URL` point SmolPaw at a model server on another machine ([#174](https://github.com/aurora7795/smolpaw/issues/174)). A non-local server prints a warning at start (and a second for plain `http` to a non-private host). It does not change the prompt. Tested with unit tests only; no run against a real remote server. `web.py` and the eval scripts skip the local `lms` unload for a remote LM Studio, and warnings print at start only, not when switching backend in the web page.

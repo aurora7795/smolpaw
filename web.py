@@ -441,6 +441,7 @@ class Session:
              schedule: str | None = None) -> None:
         deferred: list[str] = []
         saved_hooks = g.CONFIRM, g.ASK
+        saved_steps: tuple | None = None  # (agent, its step limit) while a schedule's own limit is in force
         if schedule:  # nobody is there to answer: decline through the normal path and remember what was refused
             def confirm_later(desc: str) -> bool:
                 deferred.append(g._redact(desc))
@@ -456,6 +457,10 @@ class Session:
             for old in left:
                 if old[0] != backend:
                     release_model(*old)
+            steps = schedules.step_limit(schedule) if schedule else None
+            if steps is not None:
+                saved_steps = (self.agent, self.agent.max_steps)
+                self.agent.max_steps = steps
             self.answer, self.outcome = run_request(self.agent, self.model, "generic", prompt, thread, context,
                                                     schedule, backend=backend)
             if not g.ACTIONS and not g.RAN and "\n  CHECK: " not in self.outcome:  # nothing to report; the Activity feed already shows the run (the terminal keeps its line)
@@ -468,6 +473,8 @@ class Session:
                 if self._timer is not None:
                     self._timer.cancel()
                     self._timer = None
+            if saved_steps:
+                saved_steps[0].max_steps = saved_steps[1]
             if schedule:
                 g.CONFIRM, g.ASK = saved_hooks
                 g.UNATTENDED = False
@@ -866,7 +873,7 @@ def _format_schedule(item: dict) -> dict:
     last_status_raw = item.get("last_status")
     last_err_raw = item.get("last_error")
     prompt_raw = item.get("prompt")
-    return {
+    shown = {
         "id": g._redact(str(item.get("id") if item.get("id") is not None else ""))[:200],
         "cron": g._redact(str(item.get("cron") if item.get("cron") is not None else ""))[:200],
         "enabled": bool(item.get("enabled")),
@@ -877,6 +884,9 @@ def _format_schedule(item: dict) -> dict:
         "last_error": g._redact(str(last_err_raw if last_err_raw is not None else ""))[:500],
         "prompt": g._redact(str(prompt_raw if prompt_raw is not None else ""))[:500],
     }
+    if isinstance(item.get("max_steps"), int):
+        shown["max_steps"] = item["max_steps"]
+    return shown
 
 
 def _is_valid_schedule_id(sid: Any) -> bool:
@@ -1134,7 +1144,8 @@ def make_handler(token: str, approvals: Approvals, session: Session | None, info
                 if not isinstance(prompt, str) or not isinstance(cron, str):
                     return self._send(400, {"error": "invalid prompt or cron"})
                 try:
-                    new_item = schedules.add(prompt, cron)
+                    limit = {"max_steps": body["max_steps"]} if body.get("max_steps") is not None else {}
+                    new_item = schedules.add(prompt, cron, **limit)
                 except ValueError as e:
                     err_msg = str(e)
                     if prompt and prompt in err_msg:
@@ -1188,8 +1199,9 @@ def make_handler(token: str, approvals: Approvals, session: Session | None, info
                     return self._send(400, {"error": "invalid id"})
                 has_prompt = "prompt" in body
                 has_cron = "cron" in body
-                if not has_prompt and not has_cron:
-                    return self._send(400, {"error": "at least one of prompt or cron is required"})
+                changes = {"max_steps": body["max_steps"]} if "max_steps" in body else {}
+                if not has_prompt and not has_cron and not changes:
+                    return self._send(400, {"error": "at least one of prompt, cron or max_steps is required"})
                 if has_prompt and not isinstance(body["prompt"], str):
                     return self._send(400, {"error": "prompt must be a string"})
                 if has_cron and not isinstance(body["cron"], str):
@@ -1197,7 +1209,7 @@ def make_handler(token: str, approvals: Approvals, session: Session | None, info
                 prompt = body.get("prompt")
                 cron = body.get("cron")
                 try:
-                    item = schedules.edit(sid, prompt=prompt, cron=cron)
+                    item = schedules.edit(sid, prompt=prompt, cron=cron, **changes)
                 except ValueError as e:
                     if _schedules_error():
                         return self._send(409, {"error": "schedules.json is damaged"})
@@ -1433,6 +1445,7 @@ main { display:flex; flex-direction:column; min-height:100vh; padding:0 16px; ma
   <div id="schedform" style="margin-bottom:10px" hidden>
     <textarea id="schedprompt" placeholder="Prompt" rows="2" style="margin-bottom:6px"></textarea>
     <input id="schedcron" placeholder="Cron expression (e.g. 0 9 * * 1-5)" style="margin-bottom:6px">
+    <input id="schedsteps" type="number" min="1" max="50" placeholder="Step limit (blank = default)" style="margin-bottom:6px">
     <div class="row" style="margin-top:0"><button id="schedadd">Add</button></div>
   </div>
   <div id="scheduleslist"></div>
@@ -1989,6 +2002,7 @@ function renderSchedules() {
     const statusText = s.enabled ? "on" : "off";
     let metaParts = [s.id, s.cron, statusText];
     if (s.allow_web) metaParts.push("web access");
+    if (s.max_steps) metaParts.push(s.max_steps + " steps");
     if (s.next_run) metaParts.push("next: " + String(s.next_run).replace("T", " "));
     if (s.last_run) metaParts.push("last: " + String(s.last_run).replace("T", " "));
     if (s.last_status) metaParts.push(s.last_status);
@@ -2076,6 +2090,13 @@ function renderSchedules() {
       const cronInput = document.createElement("input");
       cronInput.style.marginBottom = "6px";
       cronInput.value = s.cron || "";
+      const stepsInput = document.createElement("input");
+      stepsInput.type = "number";
+      stepsInput.min = 1;
+      stepsInput.max = 50;
+      stepsInput.placeholder = "Step limit (blank = default)";
+      stepsInput.style.marginBottom = "6px";
+      stepsInput.value = s.max_steps || "";
       const editRow = document.createElement("div");
       editRow.className = "row";
       editRow.style.marginTop = "4px";
@@ -2098,7 +2119,9 @@ function renderSchedules() {
         const cVal = cronInput.value;
         const pChanged = pVal !== (s.prompt || "");
         const cChanged = cVal !== (s.cron || "");
-        if (!pChanged && !cChanged) {
+        const nVal = stepsInput.value.trim() === "" ? null : Number(stepsInput.value);
+        const nChanged = nVal !== (s.max_steps || null);
+        if (!pChanged && !cChanged && !nChanged) {
           editingScheduleId = null;
           renderSchedules();
           return;
@@ -2106,6 +2129,7 @@ function renderSchedules() {
         const payload = {id: s.id};
         if (pChanged) payload.prompt = pVal;
         if (cChanged) payload.cron = cVal;
+        if (nChanged) payload.max_steps = nVal;
         saveBtn.disabled = true;
         try {
           const res = await api("/api/schedule_edit", payload);
@@ -2130,6 +2154,7 @@ function renderSchedules() {
       editRow.appendChild(cancelBtn);
       item.appendChild(promptInput);
       item.appendChild(cronInput);
+      item.appendChild(stepsInput);
       item.appendChild(editRow);
     };
     row.appendChild(editBtn);
@@ -2181,12 +2206,14 @@ async function loadSchedules() {
 $("schedadd").onclick = async () => {
   const p = $("schedprompt").value;
   const c = $("schedcron").value;
+  const n = $("schedsteps").value.trim();
   $("schedadd").disabled = true;
   try {
-    const res = await api("/api/schedule_add", {prompt: p, cron: c});
+    const res = await api("/api/schedule_add", {prompt: p, cron: c, max_steps: n === "" ? null : Number(n)});
     if (res && res.ok) {
       $("schedprompt").value = "";
       $("schedcron").value = "";
+      $("schedsteps").value = "";
       $("schedmsg").textContent = "";
       $("schedmsg").hidden = true;
       schedulesKey = null;
