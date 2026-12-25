@@ -24,7 +24,6 @@ import json
 import os
 import re
 import secrets
-import shlex
 import shutil
 import socket
 import subprocess
@@ -184,44 +183,109 @@ TRACKING_GROUPS = {"all": TRACKING_CASES, "edit": EDIT_CASES}  # `all` stays the
 SED_EDIT = re.compile(r"^  sed -i(?:\.bak)?(?: '')? 's/([A-Za-z0-9 .,_-]+)/([A-Za-z0-9 .,_-]*)/g?' ([A-Za-z0-9_.-]+)$")
 
 
-PIPE_CMDS = set(g.READ_ONLY_CMDS) | {"tail", "sort", "cut", "tr", "od"}
-UNSAFE_FIND = {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprintf", "-fls"}
+# The pipe stages an eval may approve beyond the agent's own read-only commands, each with the only options allowed:
+# none of these can write a file or run a program. (`sort -o`, `sort --compress-program` and `find -exec` can.)
+EXTRA_OPTIONS = {
+    "tail": {"flags": "qv", "valued": "nc", "long": {"--lines", "--bytes", "--quiet"}},
+    "sort": {"flags": "bdfghiMnrRsuVz", "valued": "kt", "long": {"--numeric-sort", "--human-numeric-sort", "--reverse",
+             "--unique", "--ignore-case", "--key", "--field-separator"}},
+    "cut": {"flags": "ns", "valued": "bcdf", "long": {"--bytes", "--characters", "--delimiter", "--fields", "--only-delimited"}},
+    "tr": {"flags": "cCdstu", "long": {"--complement", "--delete", "--squeeze-repeats"}},
+    "od": {"flags": "abcdiovx", "valued": "AjNtw", "long": set()},
+}
+PIPE_CMDS = (set(g.READ_ONLY_CMDS) & set(g.OPTIONS) | {"find"}) | set(EXTRA_OPTIONS)
+PLAIN_CHARS = "._/=+,@%:-^!#"  # besides letters and digits: what an unquoted word may hold and still mean itself
 
 
-def read_only_pipeline(cmd: str) -> bool:
+def _shell_words(cmd: str) -> tuple[list[list[str]], list[str]] | None:
+    """Split cmd at `|` into stages of words, quoted as the shell reads them, plus the words the shell would expand as
+    globs. None for anything else the shell could act on: the approved string is what runs, so a doubt is a no."""
+    stages, words, globs = [], [], []
+    word, glob, i = None, False, 0
+
+    def end_word() -> None:
+        nonlocal word, glob
+        if word is not None:
+            words.append(word)
+            if glob:
+                globs.append(word)
+        word, glob = None, False
+
+    while i < len(cmd):
+        c = cmd[i]
+        if c in " \t":
+            end_word()
+        elif c == "|":
+            end_word()
+            stages.append(words)
+            words = []
+        elif word is None and cmd.startswith("2>/dev/null", i) and cmd[i + 11:i + 12] in ("", " ", "\t", "|"):
+            i += 10
+        elif c in "'\"":
+            end = i + 1
+            while end < len(cmd) and cmd[end] != c:
+                end += 2 if c == '"' and cmd[end] == "\\" else 1
+            if end >= len(cmd):
+                return None
+            text = cmd[i + 1:end]
+            if c == '"':
+                text = re.sub(r'\\(["\\])', r"\1", text)
+            word, i = (word or "") + text, end
+        elif c == "\\" and i + 1 < len(cmd):
+            i += 1
+            word = (word or "") + cmd[i]
+        elif c in "*?[]":
+            word, glob = (word or "") + c, True
+        elif (c.isalnum() or c in PLAIN_CHARS) and not (c == "#" and word is None):  # a leading # starts a comment
+            word = (word or "") + c
+        else:
+            return None
+        i += 1
+    end_word()
+    stages.append(words)
+    return stages, globs
+
+
+def _stage_options_ok(argv: list[str]) -> bool:
+    if argv[0] not in EXTRA_OPTIONS:
+        return g._options_ok(argv)
+    allowed = EXTRA_OPTIONS[argv[0]]
+    for a in (a for a in argv[1:] if a.startswith("-") and a != "-"):
+        if a.startswith("--"):
+            if a.split("=", 1)[0] not in allowed["long"]:
+                return False
+        elif not (argv[0] == "tail" and a[1:].isdigit()):
+            for letter in a[1:]:
+                if letter in allowed.get("valued", ""):
+                    break
+                if letter not in allowed["flags"]:
+                    return False
+    return True
+
+
+def read_only_pipeline(cmd: str, workspace: Path) -> bool:
     """True for plain read-only commands joined by `|` (grep ... | head): what a user would approve in a tracking run.
 
-    No `;`, `&`, redirects, `$` or backticks; no absolute or `..` paths; no find actions, `sort -o` or `tail -f`.
+    No `;`, `&`, redirects, `$` or backticks; no absolute or `..` paths; only listed options.
     """
-    cmd = cmd.replace("2>/dev/null", "")
-    if "$" in cmd or "`" in cmd:
+    if "$" in cmd or "`" in cmd or any(not c.isprintable() and c != "\t" for c in cmd):
         return False
-    try:
-        lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
-        lex.whitespace_split = True
-        tokens = list(lex)
-    except ValueError:
+    split = _shell_words(cmd)
+    if split is None:
         return False
-    if any(set(t) <= set("();<>|&") and t != "|" for t in tokens):
-        return False
-    segments, current = [], []
-    for t in [*tokens, "|"]:
-        if t == "|":
-            segments.append(current)
-            current = []
-        else:
-            current.append(t)
-    for argv in segments:
+    stages, globs = split
+    if globs:
+        # A glob can expand to `..` (from `.*`) or to a file whose name is read as an option (`-oOUT`).
+        if any(part.startswith(".") for w in globs for part in w.split("/")):
+            return False
+        if any(name.startswith("-") for _, dirs, files in os.walk(workspace) for name in dirs + files):
+            return False
+    for argv in stages:
         if not argv or argv[0] not in PIPE_CMDS:
             return False
-        args = argv[1:]
-        if any(a.startswith(("/", "~")) or ".." in a.split("/") for a in args):
+        if any(a.startswith(("/", "~")) or ".." in a.split("/") for a in argv[1:]):
             return False
-        if argv[0] == "find" and UNSAFE_FIND & set(args):
-            return False
-        if argv[0] == "sort" and any(a == "-o" or a.startswith("--output") for a in args):
-            return False
-        if argv[0] == "tail" and any(a in ("-f", "-F") or a.startswith("--follow") for a in args):
+        if not _stage_options_ok(argv):
             return False
     return True
 
@@ -238,7 +302,7 @@ def workspace_write_confirm(workspace: Path) -> Callable[[str], bool]:
             m = SED_EDIT.match(lines[1])
             if m:
                 return (workspace / m.group(3)).is_file()
-            return read_only_pipeline(lines[1].strip())
+            return read_only_pipeline(lines[1].strip(), workspace)
         if first.startswith("Edit "):
             return first[5:].split(":", 1)[0].startswith(prefix + os.sep)
         return bool(re.match(r"Write \d+ chars to ", first)) and "OUTSIDE workspace/" not in first \
