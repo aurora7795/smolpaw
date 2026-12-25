@@ -5,12 +5,14 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 ## [Unreleased]
 
 ### Added
+- **Save as skill** on a finished run in the web page: the loaded model drafts a note from the run log, with secrets masked, and it opens in the skill editor. Nothing is saved until you press Save. The agent's prompt and tools are unchanged. Tested with a stub model only, so draft quality is unmeasured ([#99](https://github.com/aurora7795/smolpaw/issues/99)).
 - A schedule can have its own step limit (1 to 50), set when adding or editing it on the web page or through the API; blank uses the default. Unit-tested only, no model run ([#57](https://github.com/aurora7795/smolpaw/issues/57)).
 - A warning at start, and when reviewing an edit on the web page, for `notes.md` lines that look like a service or device but are not read as one, and for options that will not work. No prompt cost ([#187](https://github.com/aurora7795/smolpaw/issues/187)).
 - `tests/run_all.py` runs every test file and exits 1 if one fails; GitHub Actions runs it on Linux and macOS for each push to `main` ([#189](https://github.com/aurora7795/smolpaw/issues/189)).
 - `SMOLPAW_OLLAMA_URL` and `SMOLPAW_LMSTUDIO_URL` point SmolPaw at a model server on another machine ([#174](https://github.com/aurora7795/smolpaw/issues/174)). A non-local server prints a warning at start (and a second for plain `http` to a non-private host). It does not change the prompt. Tested with unit tests only; no run against a real remote server. `web.py` and the eval scripts skip the local `lms` unload for a remote LM Studio, and warnings print at start only, not when switching backend in the web page.
 
 ### Fixed
+- The web page's file list could reload over an editor that had just been opened.
 - `setup.sh` was not marked executable in git, so `./setup.sh` failed on a fresh clone.
 - README: the default system prompt style, today's prompt size, the note that `notes.md` cannot be edited from the page, and the file layout. Removed the empty `eb.py` ([#191](https://github.com/aurora7795/smolpaw/issues/191)).
 - Text files are read and written as UTF-8 whatever the system's encoding, and a run log's name no longer holds the `:` of an Ollama tag, which Windows does not allow. Two runs of a model in the same second get a log each. Not yet tried on Windows ([#186](https://github.com/aurora7795/smolpaw/issues/186)).
