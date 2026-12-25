@@ -17,6 +17,8 @@ import threading
 PATH: Path = Path(__file__).resolve().parent / "schedules.json"
 MAX_PROMPT: int = 4_000
 MAX_SCHEDULES: int = 100
+MAX_STEPS_LIMIT: int = 50  # the same ceiling as the Settings card
+_KEEP = object()  # edit(): leave the step limit as it is
 _LOCK: threading.RLock = threading.RLock()
 STATUSES: tuple[str, ...] = ("running", "ok", "error", "stopped", "needs_approval", "timeout")
 
@@ -232,12 +234,23 @@ def load() -> list[dict]:
         return data
 
 
-def add(prompt: str, cron: str, now: datetime | None = None) -> dict:
+def _valid_steps(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= MAX_STEPS_LIMIT
+
+
+def _check_steps(value: object) -> None:
+    """A schedule's own step limit: None (use the default) or a whole number in range."""
+    if value is not None and not _valid_steps(value):
+        raise ValueError(f"Step limit must be a whole number from 1 to {MAX_STEPS_LIMIT}")
+
+
+def add(prompt: str, cron: str, now: datetime | None = None, max_steps: int | None = None) -> dict:
     """Add a new schedule, returning the created schedule dict."""
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > MAX_PROMPT:
         raise ValueError(f"Prompt must be non-empty and at most {MAX_PROMPT} characters")
     if not isinstance(cron, str) or not cron.strip():
         raise ValueError("Cron expression must be a non-empty string")
+    _check_steps(max_steps)
 
     now_dt = now if now is not None else datetime.now()
     next_dt = next_run(cron, now_dt)
@@ -259,18 +272,23 @@ def add(prompt: str, cron: str, now: datetime | None = None) -> dict:
             "last_run": None,
             "next_run": next_dt.isoformat(),
         }
+        if max_steps is not None:
+            item["max_steps"] = max_steps
         schedules.append(item)
         _atomic_save(schedules)
         return item
 
 
-def edit(id: str, prompt: str | None = None, cron: str | None = None, now: datetime | None = None) -> dict | None:
-    """Change a schedule's prompt and/or cron, returning the updated schedule, or None if the id is unknown.
+def edit(id: str, prompt: str | None = None, cron: str | None = None, now: datetime | None = None,
+         max_steps: object = _KEEP) -> dict | None:
+    """Change a schedule's prompt, cron and/or step limit (None clears it), returning the updated schedule, or None if the id is unknown.
 
     A changed cron recomputes next_run from `now`; enabled, last_run and the last outcome are kept.
     """
-    if prompt is None and cron is None:
-        raise ValueError("Nothing to change: give a prompt or a cron expression")
+    if prompt is None and cron is None and max_steps is _KEEP:
+        raise ValueError("Nothing to change: give a prompt, a cron expression or a step limit")
+    if max_steps is not _KEEP:
+        _check_steps(max_steps)
     if prompt is not None and (not isinstance(prompt, str) or not prompt.strip() or len(prompt) > MAX_PROMPT):
         raise ValueError(f"Prompt must be non-empty and at most {MAX_PROMPT} characters")
     if cron is not None and (not isinstance(cron, str) or not cron.strip()):
@@ -288,6 +306,10 @@ def edit(id: str, prompt: str | None = None, cron: str | None = None, now: datet
                 if cron is not None and cron != s.get("cron"):
                     s["cron"] = cron
                     s["next_run"] = next_dt.isoformat()
+                if max_steps is None:
+                    s.pop("max_steps", None)
+                elif max_steps is not _KEEP:
+                    s["max_steps"] = max_steps
                 _atomic_save(schedules)
                 return s
         return None
@@ -344,6 +366,15 @@ def allows_web(id: str) -> bool:
         return any(s.get("id") == id and s.get("allow_web") is True for s in load())
     except ValueError:
         return False
+
+
+def step_limit(id: str) -> int | None:
+    """The schedule's own step limit; None (use the default) if it has none or the value is unusable."""
+    try:
+        value = next((s.get("max_steps") for s in load() if s.get("id") == id), None)
+    except ValueError:
+        return None
+    return value if _valid_steps(value) else None
 
 
 def due(now: datetime) -> list[dict]:

@@ -7,6 +7,7 @@ Run every tests/test_*.py, each in its own process, and say what failed (#189). 
 Exits 1 if a file fails, prints a FAIL line or runs over its time limit.
 """
 
+import os
 import re
 import subprocess
 import sys
@@ -15,13 +16,15 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 LIMIT = 300  # seconds for one file
+# Test processes, and any they start, skip slow host name lookups (tests/quick_names/sitecustomize.py)
+ENV = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(HERE / "quick_names"), os.environ.get("PYTHONPATH")]))}
 
 
 def run(path: Path) -> tuple[bool, str]:
     """(passed, output) of one test file."""
     try:
         r = subprocess.run([sys.executable, str(path)], cwd=HERE.parent, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=LIMIT, stdin=subprocess.DEVNULL)
+                           encoding="utf-8", errors="replace", timeout=LIMIT, stdin=subprocess.DEVNULL, env=ENV)
     except subprocess.TimeoutExpired:
         return False, f"no result after {LIMIT}s"
     out = r.stdout + r.stderr

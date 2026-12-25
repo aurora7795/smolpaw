@@ -2926,7 +2926,7 @@ check("web page contains schedule add form fields",
       and 'id="schedcron"' in page_html
       and 'id="schedadd"' in page_html)
 check("web page contains calls to all four write routes",
-      'api("/api/schedule_add", {prompt: p, cron: c})' in page_html
+      'api("/api/schedule_add", {prompt: p, cron: c, max_steps: ' in page_html
       and 'api("/api/schedule_enable", {id: s.id, enabled: !s.enabled})' in page_html
       and 'api("/api/schedule_delete", {id: s.id})' in page_html
       and 'api("/api/schedule_edit", payload)' in page_html)
@@ -3006,7 +3006,7 @@ check("web page Cancel button restores row without sending request",
       and 'renderSchedules();' in cancel_code
       and 'api(' not in cancel_code)
 check("web page Save closes editor without sending request if nothing changed",
-      'if (!pChanged && !cChanged)' in edit_code
+      'if (!pChanged && !cChanged && !nChanged)' in edit_code
       and 'return;' in edit_code)
 check("web page Save sends only fields that changed",
       'if (pChanged) payload.prompt = pVal;' in edit_code
@@ -3338,7 +3338,7 @@ check("api/schedule_edit both prompt and cron edit returns 200 ok=true",
 # 4. Nothing to change: body has neither prompt nor cron
 r_ed_nochange = http.post(f"{sched_base}/api/schedule_edit", headers=hdr, json={"id": "edit_s1"}, timeout=5)
 check("api/schedule_edit refuses request with neither prompt nor cron with 400",
-      r_ed_nochange.status_code == 400 and r_ed_nochange.json().get("error") == "at least one of prompt or cron is required")
+      r_ed_nochange.status_code == 400 and r_ed_nochange.json().get("error") == "at least one of prompt, cron or max_steps is required")
 
 # 5. Empty prompt and whitespace prompt
 r_ed_emptyp = http.post(f"{sched_base}/api/schedule_edit", headers=hdr, json={"id": "edit_s1", "prompt": ""}, timeout=5)

@@ -991,5 +991,38 @@ for allow in (False, True):
     check(f"a schedule with allow_web={allow} runs that way, then it is cleared",
           web_seen == [allow] and g.UNATTENDED_WEB is False)
 
+# A schedule's own step limit applies to its run only, and a bad stored value is ignored (#57)
+reset_schedules()
+sess, approvals, agent = make()
+next_model(sess)
+agent.max_steps = 12
+sc_steps = schedules.add("steps schedule", "*/5 * * * *", now=T0, max_steps=30)
+seen_steps: list[int] = []
+agent.script = lambda a: seen_steps.append(a.max_steps) or "done"
+sess.start("steps schedule", schedule=sc_steps["id"])
+wait_idle(sess)
+check("a schedule's step limit is used for its run", seen_steps == [30])
+check("the agent's step limit is restored afterwards", agent.max_steps == 12)
+sess.start("a chat")
+wait_idle(sess)
+check("a chat keeps the default step limit", seen_steps[-1] == 12)
+schedules.edit(sc_steps["id"], max_steps=None)
+check("None clears the step limit", schedules.step_limit(sc_steps["id"]) is None
+      and "max_steps" not in schedules.load()[0])
+for bad in (0, 51, True, "5", 2.5):
+    try:
+        schedules.edit(sc_steps["id"], max_steps=bad)
+        refused = False
+    except ValueError:
+        refused = True
+    check(f"a step limit of {bad!r} is refused", refused)
+schedules.edit(sc_steps["id"], max_steps=7)
+schedules.edit(sc_steps["id"], prompt="new words")
+check("editing the prompt keeps the step limit", schedules.step_limit(sc_steps["id"]) == 7)
+stored = json.loads(schedules.PATH.read_text(encoding="utf-8"))
+stored[0]["max_steps"] = 10_000
+schedules.PATH.write_text(json.dumps(stored), encoding="utf-8")
+check("an out-of-range stored value is ignored", schedules.step_limit(sc_steps["id"]) is None)
+
 print(f"\n{check.failed} failed")
 sys.exit(1 if check.failed else 0)
