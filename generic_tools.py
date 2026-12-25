@@ -53,7 +53,30 @@ UNDO_MAX_BYTES = 1_000_000
 UNDO_KEEP = 10
 
 READ_ONLY_CMDS = {"ls", "cat", "head", "grep", "find", "wc", "stat", "file"}
-FIND_UNSAFE = {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprintf"}
+# The options each may have to run without asking (#176). Anything else asks, so an option that takes a path, writes a
+# file or follows links (`file -f`, `wc --files0-from`, `find -fprint0`, `grep -f`) cannot get past the path checks.
+# "flags" are letters that can be combined, "valued" are letters that take a value, "long" are whole --names.
+OPTIONS: dict[str, dict] = {
+    "ls": {"flags": "aAbBcCdFghGiklmnopqQrRsStTuUvwxX1", "long": {"--all", "--almost-all", "--human-readable", "--recursive",
+           "--reverse", "--size", "--directory", "--full-time", "--sort", "--time", "--time-style", "--color"}},
+    "cat": {"flags": "AbeEnstTuv", "long": {"--number", "--show-all"}},
+    "head": {"flags": "qv", "valued": "nc", "long": {"--lines", "--bytes", "--quiet"}},
+    "grep": {"flags": "EFGPivwxclLoqsnHhrRabZzIUy", "valued": "eABCm",
+             "long": {"--recursive", "--ignore-case", "--line-number", "--count", "--invert-match", "--word-regexp",
+                      "--files-with-matches", "--files-without-match", "--only-matching", "--extended-regexp",
+                      "--fixed-strings", "--perl-regexp", "--with-filename", "--no-filename", "--no-messages", "--text",
+                      "--include", "--exclude", "--exclude-dir", "--color", "--regexp", "--max-count", "--context",
+                      "--after-context", "--before-context"}},
+    "wc": {"flags": "cmlLw", "long": {"--lines", "--words", "--bytes", "--chars", "--max-line-length"}},
+    "stat": {"flags": "Llnqrstx", "valued": "fc", "long": {"--format", "--printf", "--terse"}},
+    "file": {"flags": "bhiIkLN", "long": {"--brief", "--mime", "--mime-type", "--mime-encoding"}},
+}
+FIND_OPTIONS = {
+    "-name", "-iname", "-path", "-ipath", "-wholename", "-regex", "-iregex", "-type", "-size", "-empty", "-mtime", "-mmin",
+    "-atime", "-amin", "-ctime", "-cmin", "-newer", "-maxdepth", "-mindepth", "-depth", "-prune", "-not", "-a", "-o", "-and",
+    "-or", "-print", "-print0", "-printf", "-ls", "-user", "-group", "-perm", "-links", "-xdev", "-mount", "-P", "-E",
+}
+FIND_NUMBER = re.compile(r"-\d+[A-Za-z]?")  # the -7 of `-mtime -7`
 SHELL_META = re.compile(r"[;&|<>`$()\\\n]")
 MAX_OUT = 4000
 USER_AGENT = "SmolPaw/0.1 (local agent; https://github.com/aurora7795/smolpaw)"
@@ -141,7 +164,7 @@ _log_file: Path | None = None
 
 # --- logging, secrets -------------------------------------------------------------
 
-SERVICE_LINE = re.compile(r"^- (\w+): (https?://\S+)((?: \| \w+=\S+)*)\s*$")
+SERVICE_LINE = re.compile(r"^- (\w[\w-]*): (https?://\S+)((?: \| \w+=\S+)*)\s*$")
 
 
 def services() -> dict[str, dict]:
@@ -161,6 +184,7 @@ def services() -> dict[str, dict]:
 def _secrets() -> list[str]:
     """Every value to mask in output: service keys named in notes.md, and secrets entered on the web page."""
     values = [os.environ.get(s.get("key_env", ""), "") for s in services().values()]
+    values += [_bare_token(v) for v in values]  # a token saved as "Bearer abc" must be masked on its own too (#188)
     logins = [os.environ.get(d.get("pass_env", ""), "") for d in devices().values()]
     return [v for v in values if len(v) >= 8] + [v for v in logins if len(v) >= secret_store.MIN_MASK] + secret_store.values()
 
@@ -476,8 +500,14 @@ def _in_scope(path: str) -> bool:
     return any(p.is_relative_to(base.resolve()) for base in (WORKSPACE, SKILLS))
 
 
+def _plain_name(name: str) -> str:
+    """A file name as a Mac's file system may compare it: without regard to case (which makes the long s of ".\u017f\u017fh"
+    an s) or, on older disks, to invisible characters."""
+    return "".join(c for c in name if unicodedata.category(c) != "Cf").casefold()
+
+
 def _is_secret_file(path: Path) -> bool:
-    return path.name.startswith(".env") or ".ssh" in path.parts
+    return _plain_name(path.name).startswith(".env") or ".ssh" in map(_plain_name, path.parts)
 
 
 # --- undo / reversible writes -----------------------------------------------------
@@ -585,10 +615,59 @@ def _date_argv(argv: list[str]) -> list[str] | None:
     return (["env", f"TZ={tz.group(1)}"] if tz else []) + ["date", *args]
 
 
+def _options_ok(argv: list[str]) -> bool:
+    """Whether every option of a read-only command is on its list."""
+    name, args = argv[0], argv[1:]
+    dashed = [a for a in args if a.startswith("-") and a != "-"]
+    if name == "find":
+        return all(a in FIND_OPTIONS or FIND_NUMBER.fullmatch(a) for a in dashed)
+    allowed = OPTIONS[name]
+    for a in dashed:
+        if a.startswith("--"):
+            if a.split("=", 1)[0] not in allowed["long"]:  # exact names: `--fi=x` is short for an unlisted one
+                return False
+            continue
+        if name in ("head", "grep") and a[1:].isdigit():  # head -5, grep -2
+            continue
+        for letter in a[1:]:
+            if letter in allowed.get("valued", ""):
+                break  # the rest of the token is its value
+            if letter not in allowed["flags"]:
+                return False
+    return True
+
+
+def _recursive(argv: list[str]) -> bool:
+    return argv[0] == "grep" and any(a == "--recursive" or (a.startswith("-") and not a.startswith("--") and set("rR") & set(a))
+                                     for a in argv[1:])
+
+
+def _would_read_secrets(argv: list[str]) -> bool:
+    """Whether a recursive grep would go through a secrets file, or follow a link out of the folders it may read."""
+    if not _recursive(argv):
+        return False
+    roots = [p for p in (_resolve(a) for a in argv[1:] if not a.startswith("-")) if p.is_dir()] or [WORKSPACE.resolve()]
+    for root in roots:
+        for folder, dirs, files in os.walk(root):
+            for name in dirs + files:
+                p = Path(folder) / name
+                if _is_secret_file(p) or (p.is_symlink() and not _in_scope(str(p))):
+                    return True
+    return False
+
+
+def _windows_safe(argv: list[str]) -> bool:
+    """Whether PowerShell will take each argument as the plain file name or text it looks like.
+
+    It reads curly quotes as quotes, expands * ? [ ] itself (after our checks), and `:` names a drive, a provider such
+    as env: or a hidden stream. So only letters, digits and the characters below pass; the rest asks."""
+    return all(c.isalnum() or c in " ._-/=+,@%~#'" for a in argv for c in a)
+
+
 def _read_only_argv(cmd: str) -> list[str] | None:
     """Return argv if cmd is a single read-only command touching only in-scope paths."""
-    if SHELL_META.search(cmd):
-        return None
+    if SHELL_META.search(cmd) or any(unicodedata.category(c) == "Cc" and c != "\t" for c in cmd):
+        return None  # a control character: PowerShell also ends a command at a carriage return
     try:
         argv = shlex.split(cmd)
     except ValueError:
@@ -597,11 +676,13 @@ def _read_only_argv(cmd: str) -> list[str] | None:
         return _date_argv(argv)
     if not argv or argv[0] not in READ_ONLY_CMDS:
         return None
-    if argv[0] == "find" and FIND_UNSAFE & set(argv):
+    if not _options_ok(argv) or (WINDOWS and not _windows_safe(argv)):
         return None
     if not all(_in_scope(a) for a in argv[1:] if not a.startswith("-")):
         return None
     if any(_is_secret_file(_resolve(a)) for a in argv[1:] if not a.startswith("-")):
+        return None
+    if _would_read_secrets(argv):
         return None
     # Expand ~ ourselves: argv runs without a shell, so a literal "~" would otherwise reach the command.
     return argv[:1] + [os.path.expanduser(a) for a in argv[1:]]
@@ -671,7 +752,7 @@ def _needs_file(argv: list[str]) -> bool:
             plain.append(a)
     if argv[0] == "grep":
         flags = [a for a in argv[1:] if a.startswith("-")]
-        if any(a == "--recursive" or (not a.startswith("--") and set("rR") & set(a)) for a in flags):
+        if _recursive(argv):
             return False
         return len(plain) < (1 if any(a.startswith(("-e", "--regexp")) for a in flags) else 2) or "-" in plain[1:]
     return argv[0] in {"cat", "head", "wc"} and (not plain or "-" in plain)
@@ -720,16 +801,16 @@ def run_shell(command: str) -> str:
         return f"ERROR: could not run that command ({exc}). It may not exist on this platform."
     if not argv:
         ACTIONS.append(f"shell exit {r.returncode}: {command}")
-    out = f"exit code {r.returncode}\n{r.stdout}{('[stderr] ' + r.stderr) if r.stderr else ''}"
+    out = _redact(f"exit code {r.returncode}\n{r.stdout}{('[stderr] ' + r.stderr) if r.stderr else ''}")  # before any cut (#183)
     _log("shell", command=command, read_only=bool(argv), exit=r.returncode, output=out[:LOG_OUT])
-    result = _clip(_redact(out), command=True)
+    result = _clip(out, command=True)
     _show(f"$ {command}", result)
     return result
 
 
 # --- ssh devices ------------------------------------------------------------------
 
-DEVICE_LINE = re.compile(r"^- (\w+): ssh (?!-)([A-Za-z0-9._-]+)@(?!-)([A-Za-z0-9._:-]+)((?: \| \w+=\S+)*)\s*$")
+DEVICE_LINE = re.compile(r"^- (\w[\w-]*): ssh (?!-)([A-Za-z0-9._-]+)@(?!-)([A-Za-z0-9._:-]+)((?: \| \w+=\S+)*)\s*$")
 SSH_TIMEOUT = 60
 
 
@@ -769,7 +850,7 @@ def apply_devices() -> bool:
 
 
 NOTE_LIKE = re.compile(r"^\s*[-*+]\s*([^\s:|][^:|]*?)\s*:\s*(https?://\S+|ssh\s+\S+)(.*)$")
-NOTE_OPTIONS = {"service": {"key_env", "header", "get"}, "device": {"pass_env", "port", "readonly"}}
+NOTE_OPTIONS = {"service": {"key_env", "header", "get", "auth"}, "device": {"pass_env", "port", "readonly"}}
 
 
 def notes_problems(text: str | None = None) -> list[str]:
@@ -788,7 +869,7 @@ def notes_problems(text: str | None = None) -> list[str]:
         if not (DEVICE_LINE if kind == "device" else SERVICE_LINE).match(line):
             # "- Radarr spec: https://..." is a noted address, not a service, unless it carries options
             if kind == "device" or re.search(r"\|\s*\w+\s*=", rest) or not (re.search(r"\s", name) or rest.strip()):
-                why = ("a name can hold only letters, digits and _" if not re.fullmatch(r"\w+", name) else
+                why = ("a name can hold only letters, digits, _ and -" if not re.fullmatch(r"\w[\w-]*", name) else
                        "the form is `- name: " + ("ssh user@host" if kind == "device" else "URL") +
                        " | option=value`, with single spaces")
                 found.append(f"{where} looks like a {kind} but is not read as one: {why}.")
@@ -796,6 +877,8 @@ def notes_problems(text: str | None = None) -> list[str]:
         opts = dict(kv.split("=", 1) for kv in rest.strip().removeprefix("| ").split(" | ") if "=" in kv)
         for key in sorted(set(opts) - NOTE_OPTIONS[kind]):
             found.append(f"{where}: unknown option {key}= is ignored.")
+        if opts.get("auth", "bearer").lower() != "bearer":
+            found.append(f"{where}: only auth=bearer is supported, so the key is not sent.")
         if opts.get("readonly", "diag") != "diag":
             found.append(f"{where}: only readonly=diag has an effect, so every command asks.")
         env = opts.get("key_env") or opts.get("pass_env")
@@ -823,6 +906,10 @@ def ssh_run(device: str, command: str) -> str:
         return f"ERROR: unknown device {device!r}. Devices in notes.md: {', '.join(known) or 'none'}."
     if not isinstance(command, str) or not command.strip() or len(command) > 2000 or "\0" in command:
         return "ERROR: command must be 1 to 2000 characters."
+    if command.lstrip().startswith("-"):
+        # ssh reads options after the host too, so this would be an option for ssh here, not a command for the device
+        _log("ssh", device=device, command=command, result="refused (starts with -)")
+        return "ERROR: command cannot start with '-'. Start with the program to run on the device, e.g. \"uptime\"."
     pass_env = dev.get("pass_env")
     password = os.environ.get(pass_env, "") if pass_env else ""
     if pass_env and not password:
@@ -860,9 +947,9 @@ def ssh_run(device: str, command: str) -> str:
         _record_ran(device, command, f"exit {r.returncode}")
     else:
         ACTIONS.append(f"ssh {device} exit {r.returncode}: {command}")
-    out = f"exit code {r.returncode}\n{r.stdout}{('[stderr] ' + r.stderr) if r.stderr else ''}"
+    out = _redact(f"exit code {r.returncode}\n{r.stdout}{('[stderr] ' + r.stderr) if r.stderr else ''}")  # before any cut (#183)
     _log("ssh", device=device, command=command, exit=r.returncode, output=out[:LOG_OUT], read_only=read_only)
-    result = _clip(_redact(out), command=True)
+    result = _clip(out, command=True)
     _show(f"ssh {device}: {command}", result)
     return result
 
@@ -909,12 +996,21 @@ def _cut_note(r: requests.Response) -> str:
     return f" (incomplete reply: {why})" if why else ""
 
 
+def _bare_token(value: str) -> str:
+    """A key without the "Bearer " some people save in front of it."""
+    return value[7:].strip() if value[:7].lower() == "bearer " else value
+
+
 def _auth_headers(url: str) -> dict[str, str]:
     u = urlparse(url)
     for svc in services().values():
         s = urlparse(svc["url"])
         if (u.scheme, u.netloc) == (s.scheme, s.netloc) and svc.get("key_env"):
             key = os.environ.get(svc["key_env"], "")
+            if key and "auth" in svc:
+                if svc["auth"].lower() != "bearer":
+                    return {}  # an unknown scheme: do not send the key in a form nobody chose; notes_problems() says so
+                return {svc.get("header", "Authorization"): "Bearer " + _bare_token(key)}
             if key:
                 return {svc.get("header", "X-Api-Key"): key}
     return {}
@@ -1020,6 +1116,11 @@ def _diff_fields(sent: dict, got: dict) -> list[str]:
     return [f"{k}: sent {v!r}, got {got[k]!r}" for k, v in sent.items() if k in got and got[k] != v]
 
 
+def _same_place(a: str, b: str) -> bool:
+    """Whether two addresses are the same scheme, machine and port."""
+    return urlparse(a).scheme.lower() == urlparse(b).scheme.lower() and _host_port(a) is not None and _host_port(a) == _host_port(b)
+
+
 def _web_restricted() -> bool:
     """Nobody is watching and web access was not allowed: only services in the notes may be reached (#151)."""
     return UNATTENDED and not UNATTENDED_WEB
@@ -1047,7 +1148,7 @@ def _vouched_urls() -> set[str]:
     """Noted addresses other than those declaring a `get=ask` service: the line naming a service does not vouch for it."""
     if not NOTES.exists():
         return set()
-    lines = [ln for ln in NOTES.read_text(encoding="utf-8").splitlines() if not re.match(r"^- \w+: https?://.* \| get=(?!free\b)", ln)]
+    lines = [ln for ln in NOTES.read_text(encoding="utf-8").splitlines() if not re.match(r"^- \w[\w-]*: https?://.* \| get=(?!free\b)", ln)]
     return {u.rstrip(".,;:)]>`'\"") for u in re.findall(r"https?://\S+", "\n".join(lines))}
 
 
@@ -1085,7 +1186,7 @@ def _web_declined(desc: str, url: str = "", body: bool = False) -> bool:
 
 def _follow_redirects(url: str) -> bool:
     """A service must not be able to send an unprompted read elsewhere; an address the user approved may redirect."""
-    if _get_asks(url):
+    if _get_asks(url) or _auth_headers(url):  # requests keeps a custom key header when a redirect changes host (#177)
         return False
     if UNATTENDED:
         return UNATTENDED_WEB
@@ -1103,11 +1204,14 @@ def _verify_write(method: str, url: str, data, r: requests.Response) -> str:
         return ""
     headers = _auth_headers(url)
     skipped = " (not verified: this service asks before a GET)"
+    moved = " (not verified: the follow-up GET was redirected, which is not followed)"
     if method != "POST" and _get_asks(url):
         return skipped
     try:
         if method == "DELETE":
-            check = _capped(requests.get(url, headers=headers, timeout=10, stream=True, hooks=_redirect_hooks()))
+            check = _capped(requests.get(url, headers=headers, timeout=10, stream=True, allow_redirects=False))
+            if check.is_redirect:
+                return moved
             if check.status_code == 404:
                 return " (verified: now returns 404)"
             return f" (WARNING: a follow-up GET still returns HTTP {check.status_code} — may not actually be deleted)"
@@ -1124,9 +1228,13 @@ def _verify_write(method: str, url: str, data, r: requests.Response) -> str:
             if not target:
                 return " (not verified: no Location header or id in the response)"
             target = urljoin(url, target)
+            if not _same_place(url, target):  # nobody approved that address, and the key is not for it (#177)
+                return " (not verified: the new item's address is on another server)"
             if _get_asks(target):
                 return skipped
-            check = _capped(requests.get(target, headers=headers, timeout=10, stream=True, hooks=_redirect_hooks()))
+            check = _capped(requests.get(target, headers=headers, timeout=10, stream=True, allow_redirects=False))
+            if check.is_redirect:
+                return moved
             if check.status_code // 100 != 2:
                 return f" (WARNING: created but a follow-up GET to {target} returned HTTP {check.status_code})"
             note = " (verified: now exists"
@@ -1137,11 +1245,13 @@ def _verify_write(method: str, url: str, data, r: requests.Response) -> str:
                     got = None
                 if isinstance(got, dict):
                     diffs = _diff_fields(data, got)
-                    note += f", but mismatched: {'; '.join(diffs)}" if diffs else ", fields match"
+                    note += f", but mismatched: {'; '.join(diffs)}" if diffs else ", fields match" if data.keys() & got.keys() else ""
             return note + ")"
 
         if method in ("PUT", "PATCH"):
-            check = _capped(requests.get(url, headers=headers, timeout=10, stream=True, hooks=_redirect_hooks()))
+            check = _capped(requests.get(url, headers=headers, timeout=10, stream=True, allow_redirects=False))
+            if check.is_redirect:
+                return moved
             if check.status_code // 100 != 2:
                 return f" (WARNING: a follow-up GET returned HTTP {check.status_code} — may not have taken effect)"
             if isinstance(data, dict):
@@ -1151,7 +1261,8 @@ def _verify_write(method: str, url: str, data, r: requests.Response) -> str:
                     got = None
                 if isinstance(got, dict):
                     diffs = _diff_fields(data, got)
-                    return f" (mismatched: {'; '.join(diffs)})" if diffs else " (verified: fields match)"
+                    if diffs or data.keys() & got.keys():
+                        return f" (mismatched: {'; '.join(diffs)})" if diffs else " (verified: fields match)"
             return " (verified: still exists)"
     except requests.RequestException as exc:
         return f" (could not verify: {type(exc).__name__})"
@@ -1362,7 +1473,7 @@ def fetch_page(url: str, query: str = "", offset: int = 0) -> str:
         return _clip(_redact(f"ERROR: {exc}"))
     if not r.ok:
         _log("fetch_page", url=url, query=query, status=r.status_code, hits=0, result=f"HTTP {r.status_code}")
-        return _clip(_redact(f"HTTP {r.status_code}\n{r.text[:500]}"))
+        return f"HTTP {r.status_code}\n{_redact(r.text)[:500]}"
 
     if _looks_like_html(r) and _is_service(url):
         # A service from the notes answering with HTML means a wrong API path (its web UI), same as http_request.
@@ -1668,7 +1779,7 @@ def list_dir(path: str = ".") -> str:
         path: Folder path, e.g. "." or "../skills".
     """
     p = _resolve(path)
-    if ".ssh" in p.parts:
+    if ".ssh" in map(_plain_name, p.parts):
         _log("list_dir", path=path, result="blocked (secrets folder)")
         return "BLOCKED: this folder holds secrets and cannot be listed."
     if not _in_scope(path) and not _approved(f"List folder outside workspace/:\n  {_visible(str(p), one_line=True)}"):
@@ -1690,20 +1801,36 @@ def list_dir(path: str = ".") -> str:
     return result
 
 
+CHANGED = "ERROR: {} changed while waiting for approval, so nothing was written. Read it again and send the change again."
+
+
+def _state(p: Path) -> str | None:
+    """What a file holds now, as a digest; None if there is no readable file (#184)."""
+    try:
+        with p.open("rb") as fh:
+            digest = hashlib.sha256()
+            while block := fh.read(1_000_000):
+                digest.update(block)
+            return digest.hexdigest()
+    except OSError:
+        return None
+
+
 PREVIEW_LINES, PREVIEW_COLS, PREVIEW_READ = 3, 120, 2000  # what the write prompt shows of the file being replaced (#71)
 
 
 def _replace_preview(p: Path) -> str:
     """For the write prompt: size and first lines of an existing file, so the user sees what a write replaces (#71).
 
-    Empty for a path that is not an existing regular file. Reads at most PREVIEW_READ bytes; redacted like any other output.
+    Empty for a path that is not an existing regular file. Reads PREVIEW_READ bytes and a little more; redacted before it is cut.
     """
     try:
         if not p.is_file():
             return ""
         size = p.stat().st_size
+        spare = max((len(json.dumps(s)) for s in _secrets()), default=0)  # longest form a secret takes, in bytes
         with p.open("rb") as fh:
-            head = fh.read(PREVIEW_READ)
+            head = fh.read(PREVIEW_READ + spare)
     except OSError:
         return ""
     if not size:
@@ -1711,7 +1838,10 @@ def _replace_preview(p: Path) -> str:
     elif b"\0" in head:
         body = "(binary content)"
     else:
-        lines = [ln[:PREVIEW_COLS] for ln in head.decode("utf-8", "replace").splitlines()[:PREVIEW_LINES]]
+        text = _redact(head.decode("utf-8", "replace"))  # before any cut, so no part of a secret is left
+        if size > len(head) and spare:
+            text = text[:-spare]  # one that crosses the end of what was read is not recognised: leave that end out
+        lines = [ln[:PREVIEW_COLS] for ln in text.splitlines()[:PREVIEW_LINES]]
         body = "\n".join(f"| {ln}" for ln in lines)
     return _redact(f"Replaces an existing file ({size:,} bytes). It now starts:\n{body}\n--- new text ---\n")
 
@@ -1729,9 +1859,14 @@ def write_file(path: str, text: str) -> str:
         _log("write_file", path=path, chars=len(text), result="blocked (secrets file)")
         return "BLOCKED: secrets files cannot be written."
     where = "" if _in_scope(path) else "  (OUTSIDE workspace/)"
+    before = _state(p) if p.is_file() else None
     if not _approved(f"Write {len(text)} chars to {_visible(str(p), one_line=True)}{where}:\n{_replace_preview(p)}{text}"):
         _log("write_file", path=path, chars=len(text), result="declined")
         return _declined()
+    if (_state(p) if p.is_file() else None) != before:
+        _log("write_file", path=path, chars=len(text), result="refused (changed during the prompt)")
+        ACTIONS.append(f"not written, it changed during the prompt: {p}")
+        return CHANGED.format(path)
     saved_undo, undo_reason = _save_undo(p)
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -1816,6 +1951,10 @@ def edit_file(path: str, old: str, new: str) -> str:
     if not _approved(f"Edit {_visible(str(p), one_line=True)}: replace {len(old)} chars with {len(new)}\n- {old}\n+ {new}"):
         _log("edit_file", path=path, result="declined")
         return _declined()
+    if _state(p) != hashlib.sha256(before.encode()).hexdigest():
+        _log("edit_file", path=path, result="refused (changed during the prompt)")
+        ACTIONS.append(f"not edited, it changed during the prompt: {p}")
+        return CHANGED.format(path)
     saved_undo, undo_reason = _save_undo(p)
     try:
         p.write_bytes(after.encode())

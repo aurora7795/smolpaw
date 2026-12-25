@@ -1299,6 +1299,8 @@ _real_get = g.requests.get
 
 
 class _VResp:
+    is_redirect = False
+
     def __init__(self, status, json_body=None, headers=None):
         self.status_code, self.headers = status, {"content-type": "application/json", **(headers or {})}
         self._json = json_body

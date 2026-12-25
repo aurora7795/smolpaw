@@ -5,6 +5,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 ## [Unreleased]
 
 ### Added
+- `auth=bearer` on a service line in `notes.md` sends the key as `Authorization: Bearer <token>`. The token is masked with or without the `Bearer` prefix ([#188](https://github.com/aurora7795/smolpaw/issues/188)).
 - **Save as skill** on a finished run in the web page: the loaded model drafts a note from the run log, with secrets masked, and it opens in the skill editor. Nothing is saved until you press Save. The agent's prompt and tools are unchanged. Tested with a stub model only, so draft quality is unmeasured ([#99](https://github.com/aurora7795/smolpaw/issues/99)).
 - A schedule can have its own step limit (1 to 50), set when adding or editing it on the web page or through the API; blank uses the default. Unit-tested only, no model run ([#57](https://github.com/aurora7795/smolpaw/issues/57)).
 - A warning at start, and when reviewing an edit on the web page, for `notes.md` lines that look like a service or device but are not read as one, and for options that will not work. No prompt cost ([#187](https://github.com/aurora7795/smolpaw/issues/187)).
@@ -12,6 +13,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - `SMOLPAW_OLLAMA_URL` and `SMOLPAW_LMSTUDIO_URL` point SmolPaw at a model server on another machine ([#174](https://github.com/aurora7795/smolpaw/issues/174)). A non-local server prints a warning at start (and a second for plain `http` to a non-private host). It does not change the prompt. Tested with unit tests only; no run against a real remote server. `web.py` and the eval scripts skip the local `lms` unload for a remote LM Studio, and warnings print at start only, not when switching backend in the web page.
 
 ### Fixed
+- `edit_file` and `write_file` overwrote changes made to the file while their prompt waited. They now write nothing and say the file changed ([#184](https://github.com/aurora7795/smolpaw/issues/184)).
 - The test suite on macOS CI took about 18 minutes: every test server waited 35 seconds for a host name lookup. `tests/run_all.py` now skips the lookup.
 - The web page's file list could reload over an editor that had just been opened.
 - `setup.sh` was not marked executable in git, so `./setup.sh` failed on a fresh clone.
@@ -54,6 +56,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - `tests/screen_model.py` prints and saves a speed estimate once a model has loaded (load time, first token of SmolPaw's first call, decode tok/s; one sample each), so models that fail the screen get speed figures too. It never affects pass or fail.
 
 ### Changed
+- Service and device names in `notes.md` can hold a hyphen, such as `home-assistant` ([#187](https://github.com/aurora7795/smolpaw/issues/187)).
 - `setup.sh` installs exact versions from the new `requirements.lock`, `requirements.txt` has upper bounds and lists `requests`, `urllib3` and `PyYAML`, and eval logs record the smolagents version ([#190](https://github.com/aurora7795/smolpaw/issues/190)).
 
 - SmolPaw no longer has a built-in model or backend, so a fresh download does not assume Gemma on Ollama. Without `--backend` and `--model` it reads `SMOLPAW_BACKEND` and `SMOLPAW_MODEL` from `.env`, else uses the only model the local servers list, else asks (terminal) or stops with the list (`-p`, `web.py`). If you relied on the old default, set the two lines in `.env`.
@@ -62,6 +65,14 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - Durations of a minute or more are shown as hours, minutes and seconds (`2m 05s`, `1h 02m 03s`) in the web page's working line, Recent runs and timeout lines, the terminal's waiting counter and step footer, and exported findings.
 
 ### Security
+- The Radarr baseline tools (`--tools radarr`) no longer follow redirects, which took the API key along. A redirected add is reported as not added. If your `RADARR_URL` relies on a redirect, set it to the final address.
+- `.env` and `.ssh` are also blocked under spellings a Mac's file system can treat as the same name, such as a long s or an invisible character.
+- The preview of the old file in a write prompt could show the first part of a key that crossed its cut. It is now masked before it is cut.
+- `ssh_run` refuses a command that starts with `-`. The local `ssh` reads options after the host as well, so an approved "command" such as `-oProxyCommand=...` would have run on this machine instead of the device.
+- Windows: a read-only command could carry text that PowerShell runs as a second command, or name `env:` to print environment variables, with no prompt. Only plain file names and text pass now; wildcards and `:` ask. Checked in the filter, not on a Windows machine. A control character in a command asks on every system.
+- A key that crossed the point where output is cut could leave its first part in the run log, or in what `fetch_page` returns for an error page. Text is now masked before it is cut ([#183](https://github.com/aurora7795/smolpaw/issues/183)).
+- A service's API key could reach another server: the check after a write followed `Location` headers and redirects with the key attached, and so did reads in runs with web access allowed. Neither leaves the service now, and the report says `not verified` instead. `fields match` is only said when at least one sent field came back ([#177](https://github.com/aurora7795/smolpaw/issues/177)).
+- Read-only shell commands run without asking only with options on a fixed list. Before, `file -f../.env` printed `.env` and `find -fprint0` could overwrite a skill, both with no prompt. A recursive `grep` that would read a `.env` file or follow a link out of the allowed folders now asks, and `.ENV` is blocked like `.env` ([#176](https://github.com/aurora7795/smolpaw/issues/176)).
 - Approval prompts and the agent's questions show control, bidirectional and zero-width characters as `<U+XXXX>`, and newlines in paths and addresses likewise, so they cannot hide or forge what is being approved. A long terminal prompt repeats its target beside `[y/N]` ([#163](https://github.com/aurora7795/smolpaw/issues/163)).
 - A service in `notes.md` can be marked `get=ask`: GETs to it then ask, and unattended runs decline them, for services that change things on a GET. Without the mark nothing changes ([#162](https://github.com/aurora7795/smolpaw/issues/162)).
 - `[y/N]` prompts now show everything being approved. Before, a request body or file write was cut at 500 characters, each side of an `edit_file` at 300 and a skill at 1,500, with no notice, so the rest could be approved unseen ([#161](https://github.com/aurora7795/smolpaw/issues/161)). The run log records the whole prompt too, with known secrets redacted.
