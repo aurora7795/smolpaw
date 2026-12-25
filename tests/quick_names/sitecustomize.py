@@ -6,4 +6,5 @@ No test reads that name.
 
 import socket
 
-socket.getfqdn = lambda name="": name or "localhost"
+# A dot in the answer matters: without one, smtplib goes on to look the machine up by name, which is just as slow
+socket.getfqdn = lambda name="": name or "localhost.localdomain"
