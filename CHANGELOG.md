@@ -13,6 +13,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - `SMOLPAW_OLLAMA_URL` and `SMOLPAW_LMSTUDIO_URL` point SmolPaw at a model server on another machine ([#174](https://github.com/aurora7795/smolpaw/issues/174)). A non-local server prints a warning at start (and a second for plain `http` to a non-private host). It does not change the prompt. Tested with unit tests only; no run against a real remote server. `web.py` and the eval scripts skip the local `lms` unload for a remote LM Studio, and warnings print at start only, not when switching backend in the web page.
 
 ### Fixed
+- The tracking and housekeeping evals approve a shell command only when they read it the way the shell will, with listed options only. Slightly more commands are now declined or approved than before, so shell approvals in new runs are not exactly comparable with earlier ones.
 - `edit_file` and `write_file` overwrote changes made to the file while their prompt waited. They now write nothing and say the file changed ([#184](https://github.com/aurora7795/smolpaw/issues/184)).
 - The test suite on macOS CI took about 18 minutes: every test server waited 35 seconds for a host name lookup. `tests/run_all.py` now skips the lookup.
 - The web page's file list could reload over an editor that had just been opened.

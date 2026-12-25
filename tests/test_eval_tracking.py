@@ -98,6 +98,16 @@ try:
           sh("sed -i.bak 's/a b/c d/g' a.md") and sh("sed -i '' 's/a/b/' a.md"))
     check("sed on a file that does not exist is declined", not sh("sed -i 's/a/b/' nope.md"))
     check("sed on a path is declined", not sh("sed -i 's/a/b/' ../a.md") and not sh("sed -i 's/a/b/' /etc/hosts"))
+    for cmd in ("cat a.md", "grep -n '^## ' a.md | head -20", 'grep "x\\|y" a.md', "find . -name '*.md' 2>/dev/null | sort -r",
+                "cat *.md | wc -l", "cut -d, -f1 a.md | sort -u | tail -n 2"):
+        check(f"a read-only pipeline is approved: {cmd}", sh(cmd))
+    for cmd in ("ls a#; rm a.md", "cat a.md | sort -oOUT", "sort -ro OUT a.md", "sort --out=OUT a.md",
+                "sort --compress-program=sh a.md", "cat a.md > b", "cat a.md; rm a.md", "ls #x | rm a.md",
+                "find . -delete", "find . -exec rm a.md +", "cat .*/x", "cat {../x,a.md}", "cat '..'/x", "cat /etc/hosts"):
+        check(f"a command that could write or leave the workspace is declined: {cmd}", not sh(cmd))
+    (ws / "-oOUT").write_text("x")
+    check("a glob is declined while a file name could be read as an option", not sh("sort *"))
+    (ws / "-oOUT").unlink()
     check("sed with the e or w flag is declined", not sh("sed -i 's/a/b/e' a.md") and not sh("sed -i 's/a/b/w out' a.md"))
     check("sed chained with another command is declined",
           not sh("sed -i 's/a/b/' a.md; rm a.md") and not sh("sed -i 's/a/b/' a.md && cat a.md") and not sh("sed -i 's/a/b/' a.md | cat"))
