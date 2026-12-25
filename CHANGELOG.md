@@ -12,6 +12,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - `SMOLPAW_OLLAMA_URL` and `SMOLPAW_LMSTUDIO_URL` point SmolPaw at a model server on another machine ([#174](https://github.com/aurora7795/smolpaw/issues/174)). A non-local server prints a warning at start (and a second for plain `http` to a non-private host). It does not change the prompt. Tested with unit tests only; no run against a real remote server. `web.py` and the eval scripts skip the local `lms` unload for a remote LM Studio, and warnings print at start only, not when switching backend in the web page.
 
 ### Fixed
+- The test suite on macOS CI took about 18 minutes: every test server waited 35 seconds for a host name lookup. `tests/run_all.py` now skips the lookup.
 - The web page's file list could reload over an editor that had just been opened.
 - `setup.sh` was not marked executable in git, so `./setup.sh` failed on a fresh clone.
 - README: the default system prompt style, today's prompt size, the note that `notes.md` cannot be edited from the page, and the file layout. Removed the empty `eb.py` ([#191](https://github.com/aurora7795/smolpaw/issues/191)).

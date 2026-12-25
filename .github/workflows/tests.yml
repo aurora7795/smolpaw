@@ -20,14 +20,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - name: Time the name lookups (temporary)
-        run: |
-          python - <<'EOF'
-          import socket, time
-          for name in ("127.0.0.1", "0.0.0.0", ""):
-              began = time.monotonic()
-              got = socket.getfqdn(name)
-              print(repr(name), "->", got, f"{time.monotonic() - began:.1f}s")
-          EOF
       - run: python -m pip install -r requirements.lock
       - run: python tests/run_all.py
