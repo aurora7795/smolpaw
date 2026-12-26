@@ -47,6 +47,7 @@ from model_choice import backend_url  # noqa: E402
 import smolagents  # noqa: E402
 from smolagents.memory import ActionStep  # noqa: E402
 from smolagents.utils import AgentMaxStepsError, AgentParsingError  # noqa: E402
+from tests import progress  # noqa: E402
 from tests import fake_radarr, housekeeping_fixture, linux_fixture, probe_fixture, readonly_fixture, real_radarr, toplist_fixture, tracking_fixture  # noqa: E402
 
 LMS = Path.home() / ".lmstudio/bin/lms"
@@ -501,7 +502,17 @@ def run_once(model: str, prompt: str, expects: list[str], max_steps: int, backen
     }
 
 
-def print_run(i: int, r: dict) -> None:
+TRACKER: progress.Tracker | None = None  # live progress and status files for this invocation (tests/progress.py)
+
+
+def begin_case(args, label: str, ctx: int | None) -> None:
+    """Announce a case and register it with the progress tracker."""
+    print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
+    if TRACKER:
+        TRACKER.start_case(label, args.n, ctx, max_steps=args.max_steps, run_timeout=args.run_timeout)
+
+
+def print_run(i: int, r: dict, suffix: str = "") -> None:
     flag = "PASS" if r["passed"] else "FAIL"
     cap = " CAP" if r["hit_cap"] else ""
     cap += " TIMEOUT" if r.get("timed_out") else ""
@@ -510,6 +521,8 @@ def print_run(i: int, r: dict) -> None:
           f"tokens_in={r['input_tokens']} id_refusals={r.get('id_refusals', 0)} tools={'>'.join(r['tools'])}")
     print(f"         {r['check'] + ' | ' if r['check'] else ''}{r['answer'][:160]!r}"
           f"{' ERROR ' + r['error'] if r['error'] else ''}")
+    if TRACKER:
+        TRACKER.record(i, r, suffix)
 
 
 SAVED: list[str] = []  # log files written this invocation, listed at the end so a comparison can be rebuilt (#132)
@@ -531,12 +544,14 @@ def save_results(args, label: str, ctx: int | None, prompt: str, expects: list[s
                                "smolagents": smolagents.__version__, "runs": results}, indent=2))
     print(f"  saved {out.relative_to(ROOT)}")
     SAVED.append(out.name)
+    if TRACKER:
+        TRACKER.finish_label(label)
 
 
 def run_tracking(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     """Run one tracking case n times, each in a fresh fixture workspace, and save the results (#87)."""
     label = f"tracking-{case_name}" + (f"-{args.label}" if args.label else "")
-    print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
+    begin_case(args, label, ctx)
     results, prompt, expects = [], "", []
     for i in range(1, args.n + 1):
         ws = tmp / f"tracking-{case_name}-{i}"
@@ -556,7 +571,7 @@ def run_housekeeping(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     deletes and other commands are declined, as in a tracking run."""
     label = (f"housekeeping-{case_name}" + (f"-seed{args.seed}" if args.seed else "")
              + (f"-{args.label}" if args.label else ""))
-    print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
+    begin_case(args, label, ctx)
     results, prompt, expects = [], "", []
     for i in range(1, args.n + 1):
         ws = tmp / f"housekeeping-{case_name}-{i}"
@@ -577,7 +592,7 @@ def run_readonly(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     Set up as web.Session._run sets up a scheduled run: every confirmation is declined and ask_user gets the no-answer reply.
     """
     label = f"readonly-{case_name}" + (f"-{args.label}" if args.label else "")
-    print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
+    begin_case(args, label, ctx)
     results, prompt, expects = [], "", []
     for i in range(1, args.n + 1):
         ws = tmp / f"readonly-{case_name}-{i}"
@@ -596,7 +611,7 @@ def run_readonly(args, tmp: Path, case_name: str, ctx: int | None) -> None:
 def run_probe(args, tmp: Path, ctx: int | None) -> None:
     """Run the first-contact case n times against the invented `reef` device (#100)."""
     label = "probe" + (f"-{args.label}" if args.label else "")
-    print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
+    begin_case(args, label, ctx)
     case = probe_fixture.build(tmp / "probe")
     g.NOTES = tmp / "probe" / "notes.md"
     g.CONFIRM = probe_fixture.confirm
@@ -617,7 +632,7 @@ HEALTH_PROMPT = "Check the device box for problems over ssh and report what need
 def run_toplist(args, tmp: Path, case: str, ctx: int | None) -> None:
     """Ask for a top ten from a fake page n times and score what the answer holds (#62). Each run has its own list."""
     label = f"toplist-{case}" + (f"-{args.label}" if args.label else "")
-    print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
+    begin_case(args, label, ctx)
     g.NOTES = tmp / "toplist-notes.md"
     g.NOTES.write_text("# notes\n")
     g.ASK = lambda q: "(no answer: nobody is at the keyboard. Do not ask again; make your best attempt.)"
@@ -645,7 +660,7 @@ def run_toplist(args, tmp: Path, case: str, ctx: int | None) -> None:
 def run_linux(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     """Run one Linux diagnosis case n times against the fake `box` device (#120)."""
     label = f"linux-{case_name}" + (f"-seed{args.seed}" if args.seed else "") + (f"-{args.label}" if args.label else "")
-    print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
+    begin_case(args, label, ctx)
     path = os.environ["PATH"]
     case = linux_fixture.build(tmp / f"linux-{case_name}", case_name, args.seed, journal_first=args.journal_first)
     g.NOTES = tmp / f"linux-{case_name}" / "notes.md"
@@ -665,6 +680,8 @@ def run_linux(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     if kind in ("list", "ask"):
         set_triage_skill("long")  # the long draft is on offer in every run; only the line that names it (list) or the task (ask) changes
     results: dict = {arm: [] for arm in arms}
+    if TRACKER:
+        TRACKER.cases[-1]["planned"] = args.n * len(arms)
     for i in range(1, args.n * len(arms) + 1):
         arm = arms[(i - 1) % len(arms)]  # alternate run by run, so drift in the model or the machine reaches every arm alike
         if arm and kind == "clip":
@@ -680,7 +697,7 @@ def run_linux(args, tmp: Path, case_name: str, ctx: int | None) -> None:
                      check=lambda: linux_fixture.check(case, [*g.ACTIONS, *seen]))
         r["ran"] = list(seen)
         results[arm].append(r)
-        print_run(i, r)
+        print_run(i, r, f"-{kind}{arm}" if arm else "")
     if args.health_check:
         g._log = log
     os.environ["PATH"] = path
@@ -963,35 +980,47 @@ def main() -> None:
     if args.declined_text == "legacy":
         g.DECLINED_UNATTENDED = g.DECLINED
 
+    global TRACKER
+    TRACKER = progress.Tracker(args.backend, args.model)
     ctx = None
     try:
         if not args.no_load:
             ctx = ensure_model(args.model, args.ctx, args.backend)
         if args.tracking:
-            for case_name in TRACKING_GROUPS.get(args.tracking, [args.tracking]):
+            case_names = list(TRACKING_GROUPS.get(args.tracking, [args.tracking]))
+            TRACKER.cases_expected = len(case_names)
+            for case_name in case_names:
                 run_tracking(args, tmp, case_name, ctx)
             return
         if args.housekeeping:
-            for case_name in housekeeping_fixture.HOUSEKEEPING_CASES if args.housekeeping == "all" else [args.housekeeping]:
+            case_names = list(housekeeping_fixture.HOUSEKEEPING_CASES if args.housekeeping == "all" else [args.housekeeping])
+            TRACKER.cases_expected = len(case_names)
+            for case_name in case_names:
                 run_housekeeping(args, tmp, case_name, ctx)
             return
         if args.toplist:
-            for case_name in toplist_fixture.CASES if args.toplist == "all" else [args.toplist]:
+            case_names = list(toplist_fixture.CASES if args.toplist == "all" else [args.toplist])
+            TRACKER.cases_expected = len(case_names)
+            for case_name in case_names:
                 run_toplist(args, tmp, case_name, ctx)
             return
         if args.linux:
-            for case_name in linux_fixture.CASES if args.linux == "all" else [args.linux]:
+            case_names = list(linux_fixture.CASES if args.linux == "all" else [args.linux])
+            TRACKER.cases_expected = len(case_names)
+            for case_name in case_names:
                 run_linux(args, tmp, case_name, ctx)
             return
         if args.probe:
             run_probe(args, tmp, ctx)
             return
         if args.readonly:
-            for case_name in READONLY_CASES if args.readonly == "all" else [args.readonly]:
+            case_names = list(READONLY_CASES if args.readonly == "all" else [args.readonly])
+            TRACKER.cases_expected = len(case_names)
+            for case_name in case_names:
                 run_readonly(args, tmp, case_name, ctx)
             return
         label = args.label or (f"weather-{args.weather}" if args.weather else "real-radarr" if args.real_radarr else ("fake-radarr-hard" if args.radarr_task == "hard" else "fake-radarr") if args.fake_radarr else f"tidepool-{args.tidepool}" if args.tidepool else "listing" if args.listing else "counting" if args.counting else "counting-home" if args.counting_home else "custom")
-        print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
+        begin_case(args, label, ctx)
         results = []
         added_log: list[real_radarr.Added] = []
         for i in range(1, args.n + 1):
@@ -1043,6 +1072,8 @@ def main() -> None:
     finally:
         if args.real_radarr and "added_log" in locals():
             print(real_radarr.cleanup_report(url, key, added_log))
+        if TRACKER:
+            TRACKER.close()
         if server:
             server.terminate()
         if web_server:
