@@ -72,6 +72,22 @@ Pick a few — no need to do all of them. Each one exercises something different
 7. **If you have more than one local model**, run the same prompt on each and note which finishes,
    in how many steps, and how long it took — a real, if informal, model comparison.
 
+## Watching a long run
+
+While `tests/eval.py` runs it prints a progress line after each run (runs done, passes, stalls, elapsed, ETA) and rewrites a
+status file and partial logs in `logs/`, which are safe to read at any time:
+
+```bash
+.venv/bin/python tests/progress.py                  # every logs/status-*.json: cases, pass counts, ETA, recent runs
+.venv/bin/python tests/progress.py --json           # the raw JSON
+.venv/bin/python tests/compare_runs.py --partial --arm A='logs/eval-*-a*.json' --arm B='logs/eval-*-b*.json'   # interim comparison
+```
+
+The ETA is the mean seconds per finished run times the runs left, so it is rough early on. A status that says "running?"
+has not been updated for several mean runs: a long run, or the eval was stopped. An interim p value is for watching only;
+stopping early because it looks good inflates false positives, so decide on the final logs. A case that alternates arms
+(`--skill-alternate` and the like) has one partial log per arm.
+
 ## Comparing eval runs
 
 `tests/eval.py` ends with the list of log files it wrote. Pool logs into arms and compare them (pass counts, stalls,

@@ -2610,7 +2610,7 @@ g.CONFIRM = saved_confirm
 page_html = http.get(f"{da_base}/?t={token}", timeout=5).text
 check("web page contains approvals card element id", 'id="approvalscard"' in page_html)
 check("web page contains badge text and line that renders the badge",
-      'badge.textContent = "needs approval"' in page_html and 'm.appendChild(badge)' in page_html)
+      'badge.textContent = "needs approval"' in page_html and 'row.appendChild(badge)' in page_html)
 check("web page contains dismiss approval api call",
       'api("/api/dismiss_approval", {id: a.id})' in page_html)
 check("web page refreshes after a successful dismiss and says 'Could not dismiss' on failure (presence check only)",
