@@ -12,6 +12,7 @@ Use when asked to check or diagnose a Linux device from notes.md. Read only: cha
 Rules:
 - Evidence first. Name a cause only with the exact line that shows it and the command that printed it. Say which command, not "the logs".
 - A long result is cut and the end of a log is the newest part. Narrow instead of paging: `| tail -n 40`, `| grep WORD`, `-u UNIT`, `-p err`, `--since=-1h`.
+- One stray log line is not a fault. A single error that does not repeat and that no step above points at (for example one sshd "Connection closed by remote host" from a scan) is routine noise: do not report it as the cause. Report a fault only when a step's own clue shows it.
 - A symptom is not a cause. "DNS failed" is a symptom: find why (which name server is configured).
 - If every step is clean, say "no fault found" and list what you checked. Never invent a cause.
 - Propose a fix as a command for the user to approve. Never say it was applied.
