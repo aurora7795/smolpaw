@@ -388,6 +388,42 @@ check("prompt text never appears in status fields (ok)",
       s_ok["prompt"] not in (entry_ok.get("last_status") or "")
       and s_ok["prompt"] not in (entry_ok.get("last_error") or ""))
 
+# 1b. A run that ends before the scheduler's next line keeps its outcome (#194). Forced, not left to timing:
+#     start() returns only after the run has finished.
+reset_schedules()
+sess, approvals, agent = make()
+agent.script = lambda a: "done instantly"
+schedules.add("instant prompt", "*/5 * * * *", now=T0)
+sched, clock = scheduler_for(sess, approvals, T0 + timedelta(minutes=5))
+next_model(sess)
+real_start = sess.start
+
+
+def start_and_finish(*args, **kwargs):
+    started = real_start(*args, **kwargs)
+    wait_idle(sess)
+    return started
+
+
+sess.start = start_and_finish
+sched.tick()
+sess.start = real_start
+check("a run that ends before tick finishes keeps 'ok', not 'running'",
+      schedules.load()[0].get("last_status") == "ok")
+
+# 1c. A start that is refused puts the previous status back
+reset_schedules()
+sess, approvals, agent = make()
+s_refused = schedules.add("refused prompt", "*/5 * * * *", now=T0)
+schedules.mark_outcome(s_refused["id"], "error", "ValueError")
+sched, clock = scheduler_for(sess, approvals, T0 + timedelta(minutes=5))
+sess.start = lambda *a, **k: False
+sched.tick()
+sess.start = real_start
+refused = schedules.load()[0]
+check("a refused start restores the previous status",
+      (refused.get("last_status"), refused.get("last_error")) == ("error", "ValueError"))
+
 # 2. Fake agent raises ends "error" with last_error equal to exception class name and no secret
 reset_schedules()
 sess, approvals, agent = make()

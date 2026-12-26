@@ -72,7 +72,13 @@ class Scheduler:
                 self._last_error = ""
                 return None
             chosen = due[0]
+            # "running" is written before the run can end, so a fast run's outcome is never overwritten (#194)
+            previous = schedules.mark_running(chosen["id"])
             if not self.session.start(chosen["prompt"], schedule=chosen["id"]):
+                try:
+                    schedules.restore_status(chosen["id"], previous)
+                except Exception:  # noqa: BLE001 - the stale "running" is cosmetic; the schedule stays due either way
+                    pass
                 return None  # an interactive run got in first; the schedule stays due
             self._started[chosen["id"]] = chosen["next_run"]
             self._prune_started()
