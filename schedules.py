@@ -398,7 +398,7 @@ def due(now: datetime) -> list[dict]:
 
 
 def mark_ran(id: str, now: datetime) -> None:
-    """Mark schedule as ran, updating last_run to now and computing next_run from now."""
+    """Mark schedule as ran, updating last_run to now and computing next_run from now (status: see mark_running)."""
     with _LOCK:
         schedules = load()
         found = False
@@ -407,12 +407,39 @@ def mark_ran(id: str, now: datetime) -> None:
                 found = True
                 s["last_run"] = now.isoformat()
                 s["next_run"] = next_run(s["cron"], now).isoformat()
-                s["last_status"] = "running"
-                s["last_error"] = ""
                 break
         if not found:
             raise KeyError(f"Schedule not found: {id}")
         _atomic_save(schedules)
+
+
+def mark_running(id: str) -> tuple[str | None, str]:
+    """Set last_status to running and clear last_error; return the previous (status, error) for restore_status.
+
+    Call this before the run starts: a run that ends at once then writes its outcome after this, not before it (#194).
+    """
+    with _LOCK:
+        schedules = load()
+        for s in schedules:
+            if s.get("id") == id:
+                previous = (s.get("last_status"), s.get("last_error") or "")
+                s["last_status"] = "running"
+                s["last_error"] = ""
+                _atomic_save(schedules)
+                return previous
+        raise KeyError(f"Schedule not found: {id}")
+
+
+def restore_status(id: str, previous: tuple[str | None, str]) -> None:
+    """Undo mark_running when the run did not start."""
+    with _LOCK:
+        schedules = load()
+        for s in schedules:
+            if s.get("id") == id:
+                s["last_status"], s["last_error"] = previous
+                _atomic_save(schedules)
+                return
+        raise KeyError(f"Schedule not found: {id}")
 
 
 def mark_outcome(id: str, status: str, error: str = "") -> None:
