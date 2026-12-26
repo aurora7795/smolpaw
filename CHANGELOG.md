@@ -17,6 +17,7 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - Web page restyle (CSS only, no behaviour change): softer palette with gradient accent, glowing focus rings, frosted sidebar with an active-item marker, gradient user bubbles, card shadows, a paw logo on the welcome screen, animated disclosure arrows and subtle entry motion (disabled under reduced motion).
 
 ### Fixed
+- A scheduled run that ends at once no longer shows as `running` until its next run. The scheduler now sets `running` before starting the run (and restores the previous status if the start is refused), and `mark_ran` no longer touches the status. This also fixes an occasional failure of `tests/test_scheduler.py`, which now forces the order instead of relying on timing ([#194](https://github.com/aurora7795/smolpaw/issues/194)).
 - The tracking and housekeeping evals approve a shell command only when they read it the way the shell will, with listed options only. Slightly more commands are now declined or approved than before, so shell approvals in new runs are not exactly comparable with earlier ones.
 - `edit_file` and `write_file` overwrote changes made to the file while their prompt waited. They now write nothing and say the file changed ([#184](https://github.com/aurora7795/smolpaw/issues/184)).
 - The test suite on macOS CI took about 18 minutes: every test server waited 35 seconds for a host name lookup. `tests/run_all.py` now skips the lookup.

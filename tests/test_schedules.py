@@ -553,14 +553,24 @@ schedules.mark_outcome(sid_out, "timeout")
 after_timeout = [s for s in schedules.load() if s["id"] == sid_out][0]
 check("mark_outcome stores timeout status", after_timeout.get("last_status") == "timeout" and after_timeout.get("last_error") == "")
 
-# mark_ran sets "running" and clears a previous error
+# mark_running sets "running" and clears a previous error; mark_ran leaves the status alone (#194)
 schedules.mark_outcome(sid_out, "error", "RuntimeError")
 loaded_err = [s for s in schedules.load() if s["id"] == sid_out][0]
 check("status is error before mark_ran", loaded_err.get("last_status") == "error" and loaded_err.get("last_error") == "RuntimeError")
-schedules.mark_ran(sid_out, datetime(2026, 10, 26, 12, 5))
+prev = schedules.mark_running(sid_out)
 loaded_after_ran = [s for s in schedules.load() if s["id"] == sid_out][0]
-check("mark_ran sets last_status to running", loaded_after_ran.get("last_status") == "running")
-check("mark_ran clears last_error", loaded_after_ran.get("last_error") == "")
+check("mark_running returns the previous status and error", prev == ("error", "RuntimeError"))
+check("mark_running sets last_status to running", loaded_after_ran.get("last_status") == "running")
+check("mark_running clears last_error", loaded_after_ran.get("last_error") == "")
+schedules.mark_outcome(sid_out, "ok")
+schedules.mark_ran(sid_out, datetime(2026, 10, 26, 12, 5))
+kept = [s for s in schedules.load() if s["id"] == sid_out][0]
+check("mark_ran leaves a stored outcome alone", kept.get("last_status") == "ok")
+schedules.mark_running(sid_out)
+schedules.restore_status(sid_out, prev)
+restored = [s for s in schedules.load() if s["id"] == sid_out][0]
+check("restore_status puts the previous status back",
+      (restored.get("last_status"), restored.get("last_error")) == ("error", "RuntimeError"))
 
 # a schedule with no last_status field loads and behaves as before
 old_entry = {
