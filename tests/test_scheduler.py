@@ -991,6 +991,29 @@ for allow in (False, True):
     check(f"a schedule with allow_web={allow} runs that way, then it is cleared",
           web_seen == [allow] and g.UNATTENDED_WEB is False)
 
+# A run that ends at once keeps its outcome: "running" is written before the run can finish (#194)
+reset_schedules()
+sess, approvals, agent = make()
+next_model(sess)
+s_quick = schedules.add("quick schedule", "*/5 * * * *", now=T0)
+sched, clock = scheduler_for(sess, approvals, T0 + timedelta(minutes=5))
+agent.script = lambda a: "done at once"
+real_mark_ran = schedules.mark_ran
+
+
+def slow_mark_ran(sid: str, now: datetime) -> None:
+    time.sleep(0.5)  # long enough for the run to finish first, if it were already going
+    real_mark_ran(sid, now)
+
+
+schedules.mark_ran = slow_mark_ran
+try:
+    sched.tick()
+    wait_idle(sess)
+finally:
+    schedules.mark_ran = real_mark_ran
+check("a run that ends at once is not left marked as running", schedules.load()[0].get("last_status") == "ok")
+
 # A schedule's own step limit applies to its run only, and a bad stored value is ignored (#57)
 reset_schedules()
 sess, approvals, agent = make()

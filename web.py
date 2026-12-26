@@ -414,11 +414,13 @@ class Session:
         return (backend, model), ""
 
     def start(self, prompt: str, thread: str | None = None, schedule: str | None = None,
-              backend: str | None = None, model: str | None = None) -> bool:
+              backend: str | None = None, model: str | None = None,
+              on_accept: Callable[[], None] | None = None) -> bool:
         """Begin a run; False if one is already running. `schedule` (a schedule id) makes it an unattended,
         read-only run in its own thread on the default model. `backend` and `model` pick the model for this chat
         from now on; without them a chat continued from Recents gets the model it last used, a running chat keeps
-        its model and a new chat gets the default."""
+        its model and a new chat gets the default. `on_accept` is called once the run is accepted and before it can
+        finish."""
         restored, note = None, ""
         if thread and not schedule and not model and thread != self.thread:  # file and network reads, kept off the lock
             restored, note = self._restore_choice(thread)
@@ -463,7 +465,11 @@ class Session:
                 self._timer = threading.Timer(self.schedule_timeout, self._on_timeout, args=(run_id, schedule))
                 self._timer.daemon = True
                 self._timer.start()
-        threading.Thread(target=self._run, args=(prompt, run_id, context, self.thread, schedule), daemon=True).start()
+        try:
+            if on_accept:
+                on_accept()
+        finally:  # the run is accepted, so it starts whatever happens above
+            threading.Thread(target=self._run, args=(prompt, run_id, context, self.thread, schedule), daemon=True).start()
         return True
 
     @property

@@ -72,11 +72,22 @@ class Scheduler:
                 self._last_error = ""
                 return None
             chosen = due[0]
-            if not self.session.start(chosen["prompt"], schedule=chosen["id"]):
+            failed: list[Exception] = []
+
+            def mark() -> None:
+                # Before the run can finish, or "running" would overwrite its outcome (#194). Even if the run later
+                # errors it stays marked as run, so it does not retry every tick.
+                self._started[chosen["id"]] = chosen["next_run"]
+                try:
+                    schedules.mark_ran(chosen["id"], now)
+                except Exception as exc:  # noqa: BLE001 - reported below; the run goes ahead
+                    failed.append(exc)
+
+            if not self.session.start(chosen["prompt"], schedule=chosen["id"], on_accept=mark):
                 return None  # an interactive run got in first; the schedule stays due
-            self._started[chosen["id"]] = chosen["next_run"]
             self._prune_started()
-            schedules.mark_ran(chosen["id"], now)  # even if the run later errors, so it does not retry every tick
+            if failed:
+                raise failed[0]
             self._last_error = ""
             return chosen["id"]
         except Exception as exc:  # noqa: BLE001 - a bad schedules.json must not kill the thread
