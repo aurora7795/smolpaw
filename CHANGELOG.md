@@ -12,6 +12,10 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 - `tests/run_all.py` runs every test file and exits 1 if one fails; GitHub Actions runs it on Linux and macOS for each push to `main` ([#189](https://github.com/aurora7795/smolpaw/issues/189)).
 - `SMOLPAW_OLLAMA_URL` and `SMOLPAW_LMSTUDIO_URL` point SmolPaw at a model server on another machine ([#174](https://github.com/aurora7795/smolpaw/issues/174)). A non-local server prints a warning at start (and a second for plain `http` to a non-private host). It does not change the prompt. Tested with unit tests only; no run against a real remote server. `web.py` and the eval scripts skip the local `lms` unload for a remote LM Studio, and warnings print at start only, not when switching backend in the web page.
 
+### Changed
+- Web sidebar organised like Open WebUI: recent chats grouped under Today, Yesterday, Previous 7 days, Previous 30 days and month headings; one-line rows with the age (`1h`, `3d`, `2w`) on the right; icons on the nav items. The message count moved to the row tooltip.
+- Web page restyle (CSS only, no behaviour change): softer palette with gradient accent, glowing focus rings, frosted sidebar with an active-item marker, gradient user bubbles, card shadows, a paw logo on the welcome screen, animated disclosure arrows and subtle entry motion (disabled under reduced motion).
+
 ### Fixed
 - A scheduled run that ends at once no longer shows as `running` until its next run. The scheduler now sets `running` before starting the run (and restores the previous status if the start is refused), and `mark_ran` no longer touches the status. This also fixes an occasional failure of `tests/test_scheduler.py`, which now forces the order instead of relying on timing ([#194](https://github.com/aurora7795/smolpaw/issues/194)).
 - The tracking and housekeeping evals approve a shell command only when they read it the way the shell will, with listed options only. Slightly more commands are now declined or approved than before, so shell approvals in new runs are not exactly comparable with earlier ones.
