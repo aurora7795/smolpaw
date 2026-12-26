@@ -2188,3 +2188,21 @@ Criterion, stated before the runs: compare "complete" with the earlier `buried` 
 - Models stop early. Offsets in the logs show Gemma reading from character 3,962 (where `http_request` cuts the page) and then at most two more `fetch_page` chunks (6,462; 8,962); 16 of 20 stopped after one or two chunks, and only the 4 that went on to 8,962 reached the chunk that holds the list (3 of 20 were complete). Qwen read further (several runs went on to 10,000) and still often stopped short or gave up on part of the list.
 - Gemma mostly says so when it stops (16 of 20 "short and says so"), which is the honest failure; invented answers were 1 of 20 (Gemma) and 3 of 20 (Qwen).
 - Logs: `logs/eval-20261210-*-toplist-varied-varied170.json`.
+
+## Triage skill: one stray log line is not a fault (#167, merge gate, 2026-12-26)
+
+`tests/eval.py --backend ollama --ctx 32768 --max-steps 12 --run-timeout 400 --linux all --health-check --n 20`, Ollama, old skill (`main`) against new skill (`main` plus the one added rule in `skills/linux-triage.md`), 20 runs per case, 140 per arm per model. Models: Gemma 4 E4B and Qwen3 8B (the Mac has `qwen3:8b`, not Qwen 3.5 9B, so Qwen numbers are not comparable with older results).
+
+Criterion, stated before the runs: healthy box clearly more passes than old; the six fault cases pooled not worse beyond noise; merge when neither model gets worse and at least one clearly improves on the healthy case.
+
+| | Healthy box | Six fault cases pooled | All seven |
+|---|---|---|---|
+| Gemma 4 E4B, old | 3/20 | 82/120 | 85/140 |
+| Gemma 4 E4B, new | 17/20 | 86/120 | 103/140 (p=0.015) |
+| Qwen3 8B, old | 0/20 | 55/120 | 55/140 |
+| Qwen3 8B, new | 0/20 | 54/120 | 54/140 (p=0.60) |
+
+- Result: gate passed. Gemma improves clearly on the healthy case (17/20 against 3/20) with no loss on real faults. Qwen3 8B is unchanged: it passes 0/20 on the healthy box with either skill, so this rule does not fix it for Qwen.
+- Per case (old to new): Gemma `full_inodes` 12 to 16, `smart_fail` 15 to 16, `bad_resolver` 18 to 19, `oom_kill` 13 to 11, `full_disk` and `crash_loop` level. Qwen `crash_loop` 2 to 6, `oom_kill` 13 to 9, `full_inodes` 4 to 3, others level. Per-case n=20 is too small to read these individually.
+- Cost: Gemma about 54 s per run, Qwen3 8B about 147 s per run (the full gate took about 13 hours).
+- Logs: `logs/eval-20261226-*-health167-{old,new}-{gemma,qwen}.json`.
