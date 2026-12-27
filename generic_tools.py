@@ -919,7 +919,8 @@ def ssh_run(device: str, command: str) -> str:
     where = f"{dev['user']}@{dev['host']}"
     # Every command asks, whatever it is: what runs on the device is opaque from here. The one exception is a device
     # marked `readonly=diag` and a command that matches remote_readonly's fixed forms (#122).
-    read_only = bool(dev.get("readonly")) and remote_readonly.is_read_only(command)
+    names = [*known, *(d["host"] for d in known.values())]  # lookups run free only for these or an IP (#193)
+    read_only = bool(dev.get("readonly")) and remote_readonly.is_read_only(command, names)
     if not read_only and not _approved(f"Run on {device} ({where}) over ssh:\n  {command}"):
         return _declined()
     # argv, never a shell: only the remote side interprets `command`. The password reaches sshpass through the
