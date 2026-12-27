@@ -12,6 +12,7 @@ command whose listed forms are known not to write: for example `journalctl` with
 `dmesg` without -c, -C, -D or -n, `systemctl` with status, list and is-active verbs only, `smartctl` without -t or -s.
 """
 
+import ipaddress
 import re
 
 # Every character a command may contain. Space separates tokens; "|" is only valid as a token of its own.
@@ -103,8 +104,40 @@ FILTERS = {
 }
 
 
-def _stage(tokens: list[str], table: dict[str, dict]) -> bool:
+# Lookups send the name they are given to a name server, so a name the model invents can carry data out (#193).
+LOOKUPS = {"ping", "dig", "nslookup", "getent"}
+# Exact names that carry no data; the shipped linux-triage skill checks DNS against one of them.
+FIXED_NAMES = {"example.com"}
+RECORD_TYPES = {"A", "AAAA", "MX", "NS", "TXT", "hosts", "-c"}
+
+
+def _is_ip(t: str) -> bool:
+    try:
+        ipaddress.ip_address(t)
+    except ValueError:
+        return False
+    return True
+
+
+def _lookup_ok(rest: list[str], known: frozenset[str]) -> bool:
+    """Every host argument of a lookup is an IP address or a name from notes.md (device name or host)."""
+    skip = False
+    for t in rest:
+        if skip:
+            skip = False
+        elif t == "-c":
+            skip = True
+        elif t in RECORD_TYPES:
+            continue
+        elif not (_is_ip(t) or t.lower() in known or t.lower() in FIXED_NAMES):
+            return False
+    return True
+
+
+def _stage(tokens: list[str], table: dict[str, dict], known: frozenset[str] = frozenset()) -> bool:
     name, rest = tokens[0], tokens[1:]
+    if table is COMMANDS and name in LOOKUPS and not _lookup_ok(rest, known):
+        return False
     if name == "ss":
         return bool(rest) and len(rest) <= 2 and all(SS.fullmatch(t) for t in rest)
     if name == "systemctl":
@@ -122,8 +155,10 @@ def _stage(tokens: list[str], table: dict[str, dict]) -> bool:
     return name in table and _fits(table[name], rest)
 
 
-def is_read_only(command: str) -> bool:
-    """True only if the whole command line is one allowed diagnostic command, optionally piped into allowed filters."""
+def is_read_only(command: str, known_hosts=()) -> bool:
+    """True only if the whole command line is one allowed diagnostic command, optionally piped into allowed filters.
+    `known_hosts` are the names notes.md lists; ping, dig, nslookup and getent run free only for those or an IP."""
+    known = frozenset(h.lower() for h in known_hosts)
     if not isinstance(command, str) or len(command) > 300 or not CHARS.fullmatch(command):
         return False
     tokens = command.split(" ")
@@ -139,4 +174,4 @@ def is_read_only(command: str) -> bool:
             stages[-1].append(t)
     if any(not s for s in stages) or len(stages) > 3:
         return False
-    return _stage(stages[0], COMMANDS) and all(_stage(s, FILTERS) for s in stages[1:])
+    return _stage(stages[0], COMMANDS, known) and all(_stage(s, FILTERS) for s in stages[1:])
