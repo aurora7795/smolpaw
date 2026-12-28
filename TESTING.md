@@ -106,6 +106,11 @@ stops by that rule, with the two arms interleaved round by round, use `tests/gat
 it needs a model server). A pilot run made with the same `--label`, model, settings and code is picked up by its
 `--resume` and counts as the gate's first runs.
 
+Are repeated runs independent? Fisher's test assumes they are. Run one task about 10 times with a fixed input
+(`--tidepool hint --n 10 --label indep-check`), then `.venv/bin/python tests/check_independence.py 'logs/eval-*-indep-check*.json'`
+counts the distinct transcripts. If most repeat exactly, the model is near-deterministic and the p values from
+`compare_runs.py` are too optimistic.
+
 Keep `logs/` outside any git worktree you will delete (it is gitignored, so deleting the worktree deletes the evidence):
 run evals from the main checkout, or copy the `logs/eval-*.json` files out first.
 
