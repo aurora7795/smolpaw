@@ -80,5 +80,13 @@ out = buf.getvalue()
 check("the report prints the mean, the median and the outlier's log file",
       "mean  674s" in out and "median   55s" in out and "outlier: 3152s" in out and "run 3 of outlier-1.json" in out)
 
+# Power and the sequential verdict (#198)
+buf = io.StringIO()
+with redirect_stdout(buf):
+    c.main(["--arm", f"A={tmp}/eval-a*.json", "--arm", f"B={tmp}/eval-b*.json", "--family", "housekeeping", "--plan", "40"])
+out = buf.getvalue()
+check("the report prints the power and, with --plan, the sequential verdict",
+      "power:" in out and "runs per arm" in out and "sequential (plan 40 per arm" in out)
+
 print(f"\n{failed} failed")
 sys.exit(1 if failed else 0)

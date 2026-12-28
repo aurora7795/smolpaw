@@ -99,6 +99,13 @@ steps, tokens, mean and median seconds, runs over 5 times the median named with 
 .venv/bin/python tests/compare_runs.py --arm compact='logs/eval-*-compact*.json' --arm default='logs/eval-*-default*.json' --family housekeeping
 ```
 
+Each comparison also prints its power (the chance this many runs per arm would show a 20-point rise over B's rate), so a
+"not below" at 20 runs reads as "too few runs". `--plan N` adds the stopping verdict for a planned N runs per arm:
+win, loss, hopeless or continue (`tests/gate_stats.py`; the rule and its limits are in its docstring). For a gate that
+stops by that rule, with the two arms interleaved round by round, use `tests/gate_interleaved.sh` (usage in its header;
+it needs a model server). A pilot run made with the same `--label`, model, settings and code is picked up by its
+`--resume` and counts as the gate's first runs.
+
 Keep `logs/` outside any git worktree you will delete (it is gitignored, so deleting the worktree deletes the evidence):
 run evals from the main checkout, or copy the `logs/eval-*.json` files out first.
 
