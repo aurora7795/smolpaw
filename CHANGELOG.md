@@ -4,6 +4,9 @@ All notable changes to SmolPaw are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Added
+- `tests/eval.py --resume` and `--stop-by HH:MM`: every case now saves a checkpoint (`logs/partial-*.json`) before each run, so an overnight eval that is stopped keeps the runs it finished. `--stop-by` starts no run that could outlast the time (`--run-timeout` is the bound), saves and exits with code 3; the same command with `--resume` runs only the missing runs and skips cases that finished. A resume refuses when the code, model, context, limits or seed differ, so pooled counts stay comparable. Not for `--real-radarr`.
+
 ### Fixed
 - Web page tables reached the model with their cells run together (`202396thOppenheimer`). Cells are now separated by ` | `, one row per line ([#171](https://github.com/aurora7795/smolpaw/issues/171)). No eval fixture page contains a table, so the existing eval pages are unchanged. A new `table` case in the top-ten eval (`--toplist table`) showed no difference (the models already read it). A harder `figures` case, two bare numbers in adjacent cells, went from 7/20 to 20/20 for Gemma and 0/20 to 20/20 for Qwen (RESULTS.md).
 - `fetch_page` could not read past its first 2,500 characters. It now takes an `offset`, and a cut page (also a web page cut by `http_request`) says which one reads on ([#168](https://github.com/aurora7795/smolpaw/issues/168)).
