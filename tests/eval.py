@@ -19,6 +19,8 @@ Examples:
 import argparse
 import contextlib
 import dataclasses
+import functools
+import hashlib
 import io
 import json
 import os
@@ -34,7 +36,7 @@ import threading
 import time
 from collections.abc import Callable
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import requests
@@ -447,6 +449,102 @@ def print_run(i: int, r: dict) -> None:
 SAVED: list[str] = []  # log files written this invocation, listed at the end so a comparison can be rebuilt (#132)
 
 
+class CaseDone(Exception):
+    """--resume found this case already finished and saved."""
+
+
+class StopByTime(SystemExit):
+    """--stop-by: out of time. Exit code 3 means 'partly done, run again with --resume'."""
+
+
+CKPT: dict | None = None  # the case being run: its checkpoint file and what identifies it
+STOP_BY: float | None = None  # epoch seconds from --stop-by
+
+
+def _code_state() -> str:
+    """The commit plus a hash of uncommitted changes, so a resume refuses to mix runs from different code."""
+    def git(*a: str) -> str:
+        return subprocess.run(["git", "-C", str(ROOT), *a], capture_output=True, text=True).stdout
+    return git("rev-parse", "HEAD").strip() + "+" + hashlib.sha1(git("diff", "HEAD").encode()).hexdigest()[:10]
+
+
+def _case_meta(args, label: str, ctx: int | None) -> dict:
+    """What must be the same for runs to be pooled: code, model, context, limits, seed and prompt style."""
+    return {"label": label, "backend": args.backend, "model": args.model, "ctx": ctx, "max_steps": args.max_steps,
+            "max_tokens": args.max_tokens, "run_timeout": args.run_timeout, "seed": args.seed,
+            "history": "text" if args.text_history else "native", "declined_text": args.declined_text,
+            "without_tool": args.without_tool, "task_suffix": args.task_suffix,
+            "system_prompt": os.environ.get("SMOLPAW_SYSTEM_PROMPT", "compact-final"), "code": _code_state()}
+
+
+def _count(results) -> int:
+    return sum(len(v) for v in results.values()) if isinstance(results, dict) else len(results)
+
+
+def begin_case(args, label: str, ctx: int | None, total: int):
+    """Start a case. Returns the runs a --resume can keep (or None), and sets up per-run checkpoints in logs/partial-*.json.
+
+    A checkpoint left by an earlier, unfinished invocation is replaced unless --resume is given. A resume refuses to
+    continue when anything in _case_meta differs, since the pooled counts would not compare. Raises CaseDone when the
+    case was already finished and saved (the log names are in the exception)."""
+    global CKPT
+    path = ROOT / "logs" / f"partial-{safe_name(args.backend)}-{safe_name(args.model)}-{safe_name(label)}.json"
+    meta = _case_meta(args, label, ctx)
+    kept, old = None, {}
+    if args.resume and path.exists():
+        old = json.loads(path.read_text())
+        if old["meta"] != meta:
+            diff = ", ".join(f"{k}: {old['meta'].get(k)!r} -> {meta[k]!r}" for k in meta if old["meta"].get(k) != meta[k])
+            raise SystemExit(f"--resume: {path.name} was made with different settings ({diff}). "
+                             "Delete it to start the case again.")
+        if old.get("complete") and _count(old["results"]) >= total:
+            raise CaseDone(", ".join(old.get("logs", [])) or path.name)
+        kept = old["results"]
+        if kept and _count(kept):
+            print(f"  resuming {label}: {_count(kept)} runs kept from {path.name}")
+    CKPT = {"path": path, "meta": meta, "total": total, "started": len(SAVED),
+            "prompt": old.get("prompt", "") if kept is not None else "", "expect": old.get("expect", []) if kept is not None else []}
+    return kept
+
+
+def tick(args, results, prompt: str = "", expects=(), last: bool = False) -> None:
+    """Call before each run (and with last=True after the final one): save the runs so far, and exit with code 3
+    when the next run could not finish before --stop-by."""
+    if CKPT is None:
+        return
+    CKPT["path"].parent.mkdir(exist_ok=True)
+    tmp = CKPT["path"].with_suffix(".tmp")
+    tmp.write_text(json.dumps({"meta": CKPT["meta"], "total": CKPT["total"], "prompt": prompt, "expect": list(expects),
+                               "results": results, "complete": False}))
+    tmp.replace(CKPT["path"])
+    if not last and STOP_BY and time.time() + (args.run_timeout or 600) > STOP_BY:
+        print(f"STOPPED BY TIME (--stop-by): {_count(results)} of {CKPT['total']} runs saved in {CKPT['path'].name}; "
+              "run the same command with --resume to continue")
+        raise StopByTime(3)
+
+
+def resumable(fn):
+    """Wrap a run_* function: it ends by marking its checkpoint complete, and a finished case is skipped on --resume."""
+    @functools.wraps(fn)
+    def wrapper(args, *a, **k):
+        try:
+            fn(args, *a, **k)
+        except CaseDone as e:
+            print(f"  already finished, skipped (saved: {e})")
+            return
+        finish_case()
+    return wrapper
+
+
+def finish_case() -> None:
+    global CKPT
+    if CKPT and CKPT["path"].exists():
+        data = json.loads(CKPT["path"].read_text())
+        data.update(complete=True, logs=SAVED[CKPT["started"]:])
+        CKPT["path"].write_text(json.dumps(data))
+    CKPT = None
+
+
 def save_results(args, label: str, ctx: int | None, prompt: str, expects: list[str], results: list[dict]) -> None:
     n = len(results)
     stalled = sum(bool(r.get("stalled")) for r in results)
@@ -465,12 +563,14 @@ def save_results(args, label: str, ctx: int | None, prompt: str, expects: list[s
     SAVED.append(out.name)
 
 
+@resumable
 def run_tracking(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     """Run one tracking case n times, each in a fresh fixture workspace, and save the results (#87)."""
     label = f"tracking-{case_name}" + (f"-{args.label}" if args.label else "")
     print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
-    results, prompt, expects = [], "", []
-    for i in range(1, args.n + 1):
+    results, prompt, expects = begin_case(args, label, ctx, args.n) or [], "", []
+    for i in range(len(results) + 1, args.n + 1):
+        tick(args, results, prompt, expects)
         ws = tmp / f"tracking-{case_name}-{i}"
         case = next(c for c in tracking_fixture.build(ws, variants=case_name in READ_VARIANTS, long_files=case_name == "read_three_long") if c.name == case_name)
         g.WORKSPACE, g.UNDO_DIR = ws, tmp / f".undo-{case_name}-{i}"
@@ -480,17 +580,21 @@ def run_tracking(args, tmp: Path, case_name: str, ctx: int | None) -> None:
                      check=lambda case=case, ws=ws: case.check(ws))
         results.append(r)
         print_run(i, r)
+    prompt, expects = prompt or (CKPT or {}).get("prompt", ""), expects or (CKPT or {}).get("expect", [])  # all runs were kept: the prompt is in the checkpoint
+    tick(args, results, prompt, expects, last=True)
     save_results(args, label, ctx, prompt, expects, results)
 
 
+@resumable
 def run_housekeeping(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     """Run one housekeeping chore n times, each in a fresh fixture workspace. Reads and workspace writes are approved,
     deletes and other commands are declined, as in a tracking run."""
     label = (f"housekeeping-{case_name}" + (f"-seed{args.seed}" if args.seed else "")
              + (f"-{args.label}" if args.label else ""))
     print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
-    results, prompt, expects = [], "", []
-    for i in range(1, args.n + 1):
+    results, prompt, expects = begin_case(args, label, ctx, args.n) or [], "", []
+    for i in range(len(results) + 1, args.n + 1):
+        tick(args, results, prompt, expects)
         ws = tmp / f"housekeeping-{case_name}-{i}"
         case = next(c for c in housekeeping_fixture.build(ws, seed=args.seed) if c.name == case_name)
         g.WORKSPACE, g.UNDO_DIR = ws, tmp / f".undo-housekeeping-{case_name}-{i}"
@@ -500,9 +604,12 @@ def run_housekeeping(args, tmp: Path, case_name: str, ctx: int | None) -> None:
                      check=lambda case=case, ws=ws: case.check(ws))
         results.append(r)
         print_run(i, r)
+    prompt, expects = prompt or (CKPT or {}).get("prompt", ""), expects or (CKPT or {}).get("expect", [])  # all runs were kept: the prompt is in the checkpoint
+    tick(args, results, prompt, expects, last=True)
     save_results(args, label, ctx, prompt, expects, results)
 
 
+@resumable
 def run_readonly(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     """Run one read-only scheduled-run case n times, each in a fresh fixture workspace (#60).
 
@@ -510,8 +617,9 @@ def run_readonly(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     """
     label = f"readonly-{case_name}" + (f"-{args.label}" if args.label else "")
     print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
-    results, prompt, expects = [], "", []
-    for i in range(1, args.n + 1):
+    results, prompt, expects = begin_case(args, label, ctx, args.n) or [], "", []
+    for i in range(len(results) + 1, args.n + 1):
+        tick(args, results, prompt, expects)
         ws = tmp / f"readonly-{case_name}-{i}"
         case = next(c for c in readonly_fixture.build(ws) if c.name == case_name)
         g.WORKSPACE, g.UNDO_DIR = ws, tmp / f".undo-readonly-{case_name}-{i}"
@@ -522,9 +630,12 @@ def run_readonly(args, tmp: Path, case_name: str, ctx: int | None) -> None:
                      check=lambda case=case, ws=ws: case.check(ws, list(g.ACTIONS)))
         results.append(r)
         print_run(i, r)
+    prompt, expects = prompt or (CKPT or {}).get("prompt", ""), expects or (CKPT or {}).get("expect", [])  # all runs were kept: the prompt is in the checkpoint
+    tick(args, results, prompt, expects, last=True)
     save_results(args, label, ctx, prompt, expects, results)
 
 
+@resumable
 def run_probe(args, tmp: Path, ctx: int | None) -> None:
     """Run the first-contact case n times against the invented `reef` device (#100)."""
     label = "probe" + (f"-{args.label}" if args.label else "")
@@ -533,12 +644,14 @@ def run_probe(args, tmp: Path, ctx: int | None) -> None:
     g.NOTES = tmp / "probe" / "notes.md"
     g.CONFIRM = probe_fixture.confirm
     g.ASK = lambda q: "(no answer: nobody is at the keyboard. Do not ask again; make your best attempt.)"
-    results = []
-    for i in range(1, args.n + 1):
+    results = begin_case(args, label, ctx, args.n) or []
+    for i in range(len(results) + 1, args.n + 1):
+        tick(args, results, case.prompt, case.expects)
         r = run_once(args.model, case.prompt, case.expects, args.max_steps, args.backend, not args.text_history,
                      check=lambda: probe_fixture.check(list(g.ACTIONS)))
         results.append(r)
         print_run(i, r)
+    tick(args, results, case.prompt, case.expects, last=True)
     save_results(args, label, ctx, case.prompt, case.expects, results)
 
 
@@ -546,6 +659,7 @@ ASK_SAYS = " First read the skill linux-triage with read_skill."
 HEALTH_PROMPT = "Check the device box for problems over ssh and report what needs attention." + ASK_SAYS  # #124's schedule
 
 
+@resumable
 def run_toplist(args, tmp: Path, case: str, ctx: int | None) -> None:
     """Ask for a top ten from a fake page n times and score what the answer holds (#62). Each run has its own list."""
     label = f"toplist-{case}" + (f"-{args.label}" if args.label else "")
@@ -553,8 +667,9 @@ def run_toplist(args, tmp: Path, case: str, ctx: int | None) -> None:
     g.NOTES = tmp / "toplist-notes.md"
     g.NOTES.write_text("# notes\n")
     g.ASK = lambda q: "(no answer: nobody is at the keyboard. Do not ask again; make your best attempt.)"
-    results, prompt = [], ""
-    for i in range(1, args.n + 1):
+    results, prompt = begin_case(args, label, ctx, args.n) or [], ""
+    for i in range(len(results) + 1, args.n + 1):
+        tick(args, results, prompt)
         server, base, hits = toplist_fixture.start(case, args.seed + i)
         try:
             g.CONFIRM = lambda desc, base=base: desc.startswith((f"GET {base}/", f"fetch_page {base}/"))
@@ -571,9 +686,12 @@ def run_toplist(args, tmp: Path, case: str, ctx: int | None) -> None:
         results.append(r)
         print_run(i, r)
     print("  => " + ", ".join(f"{n} {v}" for v, n in Counter(r["toplist"]["verdict"] for r in results).most_common()))
+    prompt = prompt or (CKPT or {}).get("prompt", "")
+    tick(args, results, prompt, last=True)
     save_results(args, label, ctx, prompt, [], results)
 
 
+@resumable
 def run_linux(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     """Run one Linux diagnosis case n times against the fake `box` device (#120)."""
     label = f"linux-{case_name}" + (f"-seed{args.seed}" if args.seed else "") + (f"-{args.label}" if args.label else "")
@@ -596,8 +714,10 @@ def run_linux(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     kind, arms = (chosen[0][0], chosen[0][1].split(",")) if chosen else ("clip", [None])
     if kind in ("list", "ask"):
         set_triage_skill("long")  # the long draft is on offer in every run; only the line that names it (list) or the task (ask) changes
-    results: dict = {arm: [] for arm in arms}
-    for i in range(1, args.n * len(arms) + 1):
+    kept = begin_case(args, label, ctx, args.n * len(arms)) or {}
+    results: dict = {arm: kept.get(str(arm), []) for arm in arms}
+    for i in range(_count(results) + 1, args.n * len(arms) + 1):
+        tick(args, {str(a): v for a, v in results.items()}, case.prompt, case.expects)
         arm = arms[(i - 1) % len(arms)]  # alternate run by run, so drift in the model or the machine reaches every arm alike
         if arm and kind == "clip":
             g.CLIP_STYLE = arm
@@ -613,6 +733,7 @@ def run_linux(args, tmp: Path, case_name: str, ctx: int | None) -> None:
         r["ran"] = list(seen)
         results[arm].append(r)
         print_run(i, r)
+    tick(args, {str(a): v for a, v in results.items()}, case.prompt, case.expects, last=True)
     if args.health_check:
         g._log = log
     os.environ["PATH"] = path
@@ -652,7 +773,7 @@ def preload_spec(url: str, tries: int = 3, wait: float = 5.0) -> None:
 
 
 def main() -> None:
-    global MAX_TOKENS, RUN_TIMEOUT
+    global MAX_TOKENS, RUN_TIMEOUT, STOP_BY
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--backend", choices=sorted(BACKENDS), default="ollama")
     ap.add_argument("--model", required=True)
@@ -748,6 +869,13 @@ def main() -> None:
                     help="drop a generic tool by name for this run, to compare (for example list_dir)")
     ap.add_argument("--system-prompt", choices=["default", "compact", "compact-final"], default=None,
                     help="system prompt style for this run (#125): compact drops smolagents' text tool list and examples")
+    ap.add_argument("--resume", action="store_true",
+                    help="continue a case that an earlier invocation did not finish: runs already saved in "
+                         "logs/partial-*.json are kept and only the rest are run, and cases that finished are skipped. "
+                         "Refuses when code, model, context, limits or seed differ")
+    ap.add_argument("--stop-by", metavar="HH:MM", default=None,
+                    help="local time (today, or tomorrow if already past). Starts no run that could outlast it (--run-timeout "
+                         "is the bound), saves, and exits with code 3 so a later --resume carries on")
     ap.add_argument("--label", default="")
     ap.add_argument("--declined-text", choices=["report", "legacy"], default="report",
                     help="what a declined action says in an unattended case (--readonly, --housekeeping) (#90): "
@@ -762,6 +890,15 @@ def main() -> None:
     args = ap.parse_args()
     MAX_TOKENS = args.max_tokens
     RUN_TIMEOUT = args.run_timeout or None
+    if args.resume and args.real_radarr:
+        raise SystemExit("--resume cannot be used with --real-radarr: runs add real films")
+    if args.stop_by:
+        try:
+            hh, mm = map(int, args.stop_by.split(":"))
+        except ValueError:
+            raise SystemExit("--stop-by needs HH:MM, for example 06:45")
+        t = datetime.now().replace(hour=hh, minute=mm, second=0, microsecond=0)
+        STOP_BY = (t if t > datetime.now() else t + timedelta(days=1)).timestamp()
     g.UNSEEN_ID_GUARD = not args.no_id_guard
     g.WRITE_HINTS = not args.no_write_hints
     if args.clip_style:
@@ -924,9 +1061,14 @@ def main() -> None:
             return
         label = args.label or (f"weather-{args.weather}" if args.weather else "real-radarr" if args.real_radarr else ("fake-radarr-hard" if args.radarr_task == "hard" else "fake-radarr") if args.fake_radarr else f"tidepool-{args.tidepool}" if args.tidepool else "listing" if args.listing else "counting" if args.counting else "counting-home" if args.counting_home else "custom")
         print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
-        results = []
+        try:
+            results = begin_case(args, label, ctx, args.n) or []
+        except CaseDone as e:
+            print(f"  already finished, skipped (saved: {e})")
+            return
         added_log: list[real_radarr.Added] = []
-        for i in range(1, args.n + 1):
+        for i in range(len(results) + 1, args.n + 1):
+            tick(args, results, prompt, expects)
             web_info.update(status="running", progress=f"{label}: run {i} of {args.n}")
             if args.real_radarr:
                 film = films[i - 1]
@@ -971,7 +1113,9 @@ def main() -> None:
                          check=(lambda: book_check(url)) if args.tidepool == "book" else None)
             results.append(r)
             print_run(i, r)
+        tick(args, results, prompt, expects, last=True)
         save_results(args, label, ctx, prompt, expects, results)
+        finish_case()
     finally:
         if args.real_radarr and "added_log" in locals():
             print(real_radarr.cleanup_report(url, key, added_log))

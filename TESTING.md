@@ -74,6 +74,8 @@ Pick a few — no need to do all of them. Each one exercises something different
 
 ## Comparing eval runs
 
+Long runs can be paused: `--stop-by 06:45` stops cleanly before that time (exit code 3) and the same command with `--resume` carries on from the checkpoints in `logs/partial-*.json` (finished cases are skipped; settings that differ are refused).
+
 `tests/eval.py` ends with the list of log files it wrote. Pool logs into arms and compare them (pass counts, stalls,
 steps, tokens, mean and median seconds, runs over 5 times the median named with their log file, and a one-sided Fisher exact p for the first arm beating the second):
 

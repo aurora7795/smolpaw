@@ -635,6 +635,8 @@ for seed in (0, 1, 2):
 # eval.py --housekeeping --seed builds the chosen seed's data (run_once and save_results are stubbed: no model runs)
 seen_ws: list[Path] = []
 stub_run_once, stub_save, stub_print = ev.run_once, ev.save_results, ev.print_run
+stub_begin, stub_tick, stub_finish = ev.begin_case, ev.tick, ev.finish_case  # no checkpoints in the real logs/ (see test_eval_resume.py)
+ev.begin_case, ev.tick, ev.finish_case = (lambda *a, **k: None), (lambda *a, **k: None), (lambda: None)
 ev.run_once = lambda *a, check=None, **k: {"passed": True, "check": check()}
 ev.save_results = lambda args, label, *a, **k: seen_ws.append(label)
 ev.print_run = lambda *a, **k: None
@@ -645,6 +647,7 @@ try:
                                             text_history=False), seed_tmp / f"s{seed_arg}", "disk_report", None)
 finally:
     ev.run_once, ev.save_results, ev.print_run = stub_run_once, stub_save, stub_print
+    ev.begin_case, ev.tick, ev.finish_case = stub_begin, stub_tick, stub_finish
 check("eval --seed: the label names a non-zero seed and not seed 0",
       seen_ws == ["housekeeping-disk_report", "housekeeping-disk_report-seed2"])
 want2 = hk.build(Path(tempfile.mkdtemp(prefix="hk-eval-w-")), seed=2)[-1].details["biggest_folder"]
