@@ -166,11 +166,11 @@ def _raise_oserror(*a, **k):
     raise FileNotFoundError("[WinError 2] The system cannot find the file specified")
 
 
-g.subprocess.run = _raise_oserror
+_real_popen, g.subprocess.Popen = g.subprocess.Popen, _raise_oserror
 res = g.run_shell("ls")
 check("a command that cannot run returns a clean ERROR instead of crashing",
       res.startswith("ERROR") and "could not run" in res)
-g.subprocess.run = saved_run
+g.subprocess.Popen, g.subprocess.run = _real_popen, saved_run
 prompts.clear()  # the "rm something" confirm above isn't what later "was anything asked?" checks care about
 
 # files
@@ -1299,6 +1299,8 @@ _real_get = g.requests.get
 
 
 class _VResp:
+    is_redirect = False
+
     def __init__(self, status, json_body=None, headers=None):
         self.status_code, self.headers = status, {"content-type": "application/json", **(headers or {})}
         self._json = json_body
@@ -2608,7 +2610,7 @@ g.CONFIRM = saved_confirm
 page_html = http.get(f"{da_base}/?t={token}", timeout=5).text
 check("web page contains approvals card element id", 'id="approvalscard"' in page_html)
 check("web page contains badge text and line that renders the badge",
-      'badge.textContent = "needs approval"' in page_html and 'm.appendChild(badge)' in page_html)
+      'badge.textContent = "needs approval"' in page_html and 'row.appendChild(badge)' in page_html)
 check("web page contains dismiss approval api call",
       'api("/api/dismiss_approval", {id: a.id})' in page_html)
 check("web page refreshes after a successful dismiss and says 'Could not dismiss' on failure (presence check only)",
@@ -2926,7 +2928,7 @@ check("web page contains schedule add form fields",
       and 'id="schedcron"' in page_html
       and 'id="schedadd"' in page_html)
 check("web page contains calls to all four write routes",
-      'api("/api/schedule_add", {prompt: p, cron: c})' in page_html
+      'api("/api/schedule_add", {prompt: p, cron: c, max_steps: ' in page_html
       and 'api("/api/schedule_enable", {id: s.id, enabled: !s.enabled})' in page_html
       and 'api("/api/schedule_delete", {id: s.id})' in page_html
       and 'api("/api/schedule_edit", payload)' in page_html)
@@ -3006,7 +3008,7 @@ check("web page Cancel button restores row without sending request",
       and 'renderSchedules();' in cancel_code
       and 'api(' not in cancel_code)
 check("web page Save closes editor without sending request if nothing changed",
-      'if (!pChanged && !cChanged)' in edit_code
+      'if (!pChanged && !cChanged && !nChanged)' in edit_code
       and 'return;' in edit_code)
 check("web page Save sends only fields that changed",
       'if (pChanged) payload.prompt = pVal;' in edit_code
@@ -3338,7 +3340,7 @@ check("api/schedule_edit both prompt and cron edit returns 200 ok=true",
 # 4. Nothing to change: body has neither prompt nor cron
 r_ed_nochange = http.post(f"{sched_base}/api/schedule_edit", headers=hdr, json={"id": "edit_s1"}, timeout=5)
 check("api/schedule_edit refuses request with neither prompt nor cron with 400",
-      r_ed_nochange.status_code == 400 and r_ed_nochange.json().get("error") == "at least one of prompt or cron is required")
+      r_ed_nochange.status_code == 400 and r_ed_nochange.json().get("error") == "at least one of prompt, cron or max_steps is required")
 
 # 5. Empty prompt and whitespace prompt
 r_ed_emptyp = http.post(f"{sched_base}/api/schedule_edit", headers=hdr, json={"id": "edit_s1", "prompt": ""}, timeout=5)
@@ -4250,6 +4252,27 @@ try:
         check(f"clip, {_style}: the eval's clipped-result counter still sees the marker", "[truncated," in g._clip(_long, command=True))
 finally:
     g.CLIP_STYLE = _saved_style
+
+# --- #172: a declined action names what was declined; #175: hint for a path one level up ---
+g.ACTIONS.clear()
+answer["value"] = False
+g.run_shell("rm a.txt")
+check("declined summary names the command", g.ACTIONS and g.ACTIONS[-1] == "declined: Run shell command in workspace/: rm a.txt")
+check("_headline keeps a one-line description", g._headline("List folder") == "List folder")
+long_prompt = "Run shell command in workspace/:\n  echo hi\n" + "x\n" * (g.LONG_PROMPT_LINES + 2)
+shown = []
+_real_input = __builtins__["input"] if isinstance(__builtins__, dict) else __builtins__.input
+import builtins  # noqa: E402
+builtins.input = lambda prompt="": shown.append(prompt) or "n"
+g._ask(long_prompt)
+builtins.input = _real_input
+check("long-prompt reminder names the command", "(approving: Run shell command in workspace/: echo hi)" in shown[0])
+answer["value"] = True
+g.SKILLS.mkdir(exist_ok=True)
+(g.SKILLS / "one.md").write_text("# One")
+check("list_dir of a path that exists one level up gets a hint", "Did you mean ../skills?" in g.list_dir("skills"))
+check("read_file of a path that exists one level up gets a hint", "Did you mean ../skills/one.md?" in g.read_file("skills/one.md"))
+check("a missing path with no match gets no hint", "Did you mean" not in g.list_dir("nothing_here"))
 
 sys.exit(1 if check.failed else 0)
 

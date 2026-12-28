@@ -88,7 +88,7 @@ def main() -> None:
     args = ap.parse_args()
     lmstudio = args.backend == "lmstudio"
     models = args.models or (["qwen3.5-9b-mlx", "google/gemma-4-e4b"] if lmstudio else ["qwen3.5:9b", "gemma4:e4b"])
-    base_url = agent_mod.BACKENDS[args.backend]["url"]
+    base_url = agent_mod.backend_url(args.backend)
 
     agent_mod.load_env()
     tmp = Path(tempfile.mkdtemp())

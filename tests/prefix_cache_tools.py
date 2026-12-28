@@ -39,7 +39,7 @@ from smolagents.agents import SystemPromptStep, TaskStep
 sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import agent as agent_mod  # noqa: E402
-from eval import BACKENDS, ensure_model, safe_name, unload_all  # noqa: E402
+from eval import BACKENDS, backend_url, ensure_model, safe_name, unload_all  # noqa: E402
 from first_call_tokens import isolate  # noqa: E402
 from prefill_timing import random_text  # noqa: E402
 
@@ -140,7 +140,7 @@ def main() -> None:
     agent_mod.load_env()
     isolate(Path(tempfile.mkdtemp()), "# notes\n")
     system, tools = request_parts(agent_mod.build_agent(args.model, backend=args.backend))
-    url = BACKENDS[args.backend]["url"] + "/chat/completions"
+    url = backend_url(args.backend) + "/chat/completions"
     ctx = None if args.no_load else ensure_model(args.model, args.ctx, args.backend)
     rng = random.Random(11)
     print(f"prefix cache, tool block and history edits, {args.backend}: {args.model} | loaded context {ctx} | "

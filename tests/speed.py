@@ -31,7 +31,7 @@ from pathlib import Path
 import requests
 
 sys.path.insert(0, str(Path(__file__).parent))
-from eval import BACKENDS, OLLAMA, ensure_model, ensure_ollama, safe_name, unload_all  # noqa: E402
+from eval import BACKENDS, backend_url, OLLAMA, ensure_model, ensure_ollama, safe_name, unload_all  # noqa: E402
 
 ROOT = Path(__file__).parent.parent
 SYLLABLES = ["ka", "to", "mi", "re", "su", "lo", "ve", "na", "pi", "du", "xo", "ba", "len", "mar", "tin", "sor"]
@@ -149,7 +149,7 @@ def with_fresh_start(body: dict, tag: str) -> dict:
 
 
 def measure_model(args) -> dict:
-    url = BACKENDS[args.backend]["url"] + "/chat/completions"
+    url = backend_url(args.backend) + "/chat/completions"
     rng = random.Random(11)
     result: dict = {"backend": args.backend, "model": args.model, "repeats": args.repeats}
 

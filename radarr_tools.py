@@ -30,11 +30,18 @@ def _cfg() -> tuple[str, dict]:
     return url, {"X-Api-Key": key}
 
 
+def _stayed(r: requests.Response) -> requests.Response:
+    """The reply, unless Radarr redirected: the key would go along to the new address, so redirects are not followed."""
+    if r.is_redirect:
+        raise RuntimeError("Radarr answered with a redirect, which is not followed. Set RADARR_URL to its final address.")
+    r.raise_for_status()
+    return r
+
+
 def _get(path: str, **params):
     url, headers = _cfg()
-    r = requests.get(f"{url}/api/v3/{path}", headers=headers, params=params, timeout=30)
-    r.raise_for_status()
-    return r.json()
+    r = requests.get(f"{url}/api/v3/{path}", headers=headers, params=params, timeout=30, allow_redirects=False)
+    return _stayed(r).json()
 
 
 @tool
@@ -106,7 +113,9 @@ def add_movie(tmdb_id: int, quality_profile_id: int, root_folder_path: str) -> s
         monitored=True,
         addOptions={"searchForMovie": True},
     )
-    r = requests.post(f"{url}/api/v3/movie", headers=headers, json=movie, timeout=30)
+    r = requests.post(f"{url}/api/v3/movie", headers=headers, json=movie, timeout=30, allow_redirects=False)
+    if r.is_redirect:
+        return _record(f"NOT ADDED: Radarr answered with a redirect ({r.status_code}), which is not followed. RADARR_URL should be its final address.")
     if not r.ok:
         return _record(f"Radarr rejected the add: {r.status_code} {r.text[:300]}")
     return _record(

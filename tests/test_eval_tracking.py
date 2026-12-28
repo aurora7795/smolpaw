@@ -98,6 +98,16 @@ try:
           sh("sed -i.bak 's/a b/c d/g' a.md") and sh("sed -i '' 's/a/b/' a.md"))
     check("sed on a file that does not exist is declined", not sh("sed -i 's/a/b/' nope.md"))
     check("sed on a path is declined", not sh("sed -i 's/a/b/' ../a.md") and not sh("sed -i 's/a/b/' /etc/hosts"))
+    for cmd in ("cat a.md", "grep -n '^## ' a.md | head -20", 'grep "x\\|y" a.md', "find . -name '*.md' 2>/dev/null | sort -r",
+                "cat *.md | wc -l", "cut -d, -f1 a.md | sort -u | tail -n 2"):
+        check(f"a read-only pipeline is approved: {cmd}", sh(cmd))
+    for cmd in ("ls a#; rm a.md", "cat a.md | sort -oOUT", "sort -ro OUT a.md", "sort --out=OUT a.md",
+                "sort --compress-program=sh a.md", "cat a.md > b", "cat a.md; rm a.md", "ls #x | rm a.md",
+                "find . -delete", "find . -exec rm a.md +", "cat .*/x", "cat {../x,a.md}", "cat '..'/x", "cat /etc/hosts"):
+        check(f"a command that could write or leave the workspace is declined: {cmd}", not sh(cmd))
+    (ws / "-oOUT").write_text("x")
+    check("a glob is declined while a file name could be read as an option", not sh("sort *"))
+    (ws / "-oOUT").unlink()
     check("sed with the e or w flag is declined", not sh("sed -i 's/a/b/e' a.md") and not sh("sed -i 's/a/b/w out' a.md"))
     check("sed chained with another command is declined",
           not sh("sed -i 's/a/b/' a.md; rm a.md") and not sh("sed -i 's/a/b/' a.md && cat a.md") and not sh("sed -i 's/a/b/' a.md | cat"))
@@ -635,8 +645,8 @@ for seed in (0, 1, 2):
 # eval.py --housekeeping --seed builds the chosen seed's data (run_once and save_results are stubbed: no model runs)
 seen_ws: list[Path] = []
 stub_run_once, stub_save, stub_print = ev.run_once, ev.save_results, ev.print_run
-stub_begin, stub_tick, stub_finish = ev.begin_case, ev.tick, ev.finish_case  # no checkpoints in the real logs/ (see test_eval_resume.py)
-ev.begin_case, ev.tick, ev.finish_case = (lambda *a, **k: None), (lambda *a, **k: None), (lambda: None)
+stub_begin, stub_tick, stub_finish = ev.open_checkpoint, ev.tick, ev.finish_case  # no checkpoints in the real logs/ (see test_eval_resume.py)
+ev.open_checkpoint, ev.tick, ev.finish_case = (lambda *a, **k: None), (lambda *a, **k: None), (lambda: None)
 ev.run_once = lambda *a, check=None, **k: {"passed": True, "check": check()}
 ev.save_results = lambda args, label, *a, **k: seen_ws.append(label)
 ev.print_run = lambda *a, **k: None
@@ -647,7 +657,7 @@ try:
                                             text_history=False), seed_tmp / f"s{seed_arg}", "disk_report", None)
 finally:
     ev.run_once, ev.save_results, ev.print_run = stub_run_once, stub_save, stub_print
-    ev.begin_case, ev.tick, ev.finish_case = stub_begin, stub_tick, stub_finish
+    ev.open_checkpoint, ev.tick, ev.finish_case = stub_begin, stub_tick, stub_finish
 check("eval --seed: the label names a non-zero seed and not seed 0",
       seen_ws == ["housekeeping-disk_report", "housekeeping-disk_report-seed2"])
 want2 = hk.build(Path(tempfile.mkdtemp(prefix="hk-eval-w-")), seed=2)[-1].details["biggest_folder"]

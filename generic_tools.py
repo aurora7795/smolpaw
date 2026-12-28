@@ -10,7 +10,7 @@ safety rule lives here, not in the prompt, so the model cannot talk its way past
   - .env files can never be read or written
 """
 
-import unicodedata
+import contextlib
 import functools
 import hashlib
 import json
@@ -19,11 +19,13 @@ import platform
 import re
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import warnings
 from datetime import datetime
 from html.parser import HTMLParser
@@ -33,6 +35,7 @@ from urllib.parse import parse_qsl, urljoin, urlparse
 
 import requests
 import remote_readonly
+import urllib3
 import secret_store
 from smolagents import tool
 
@@ -50,7 +53,30 @@ UNDO_MAX_BYTES = 1_000_000
 UNDO_KEEP = 10
 
 READ_ONLY_CMDS = {"ls", "cat", "head", "grep", "find", "wc", "stat", "file"}
-FIND_UNSAFE = {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprintf"}
+# The options each may have to run without asking (#176). Anything else asks, so an option that takes a path, writes a
+# file or follows links (`file -f`, `wc --files0-from`, `find -fprint0`, `grep -f`) cannot get past the path checks.
+# "flags" are letters that can be combined, "valued" are letters that take a value, "long" are whole --names.
+OPTIONS: dict[str, dict] = {
+    "ls": {"flags": "aAbBcCdFghGiklmnopqQrRsStTuUvwxX1", "long": {"--all", "--almost-all", "--human-readable", "--recursive",
+           "--reverse", "--size", "--directory", "--full-time", "--sort", "--time", "--time-style", "--color"}},
+    "cat": {"flags": "AbeEnstTuv", "long": {"--number", "--show-all"}},
+    "head": {"flags": "qv", "valued": "nc", "long": {"--lines", "--bytes", "--quiet"}},
+    "grep": {"flags": "EFGPivwxclLoqsnHhrRabZzIUy", "valued": "eABCm",
+             "long": {"--recursive", "--ignore-case", "--line-number", "--count", "--invert-match", "--word-regexp",
+                      "--files-with-matches", "--files-without-match", "--only-matching", "--extended-regexp",
+                      "--fixed-strings", "--perl-regexp", "--with-filename", "--no-filename", "--no-messages", "--text",
+                      "--include", "--exclude", "--exclude-dir", "--color", "--regexp", "--max-count", "--context",
+                      "--after-context", "--before-context"}},
+    "wc": {"flags": "cmlLw", "long": {"--lines", "--words", "--bytes", "--chars", "--max-line-length"}},
+    "stat": {"flags": "Llnqrstx", "valued": "fc", "long": {"--format", "--printf", "--terse"}},
+    "file": {"flags": "bhiIkLN", "long": {"--brief", "--mime", "--mime-type", "--mime-encoding"}},
+}
+FIND_OPTIONS = {
+    "-name", "-iname", "-path", "-ipath", "-wholename", "-regex", "-iregex", "-type", "-size", "-empty", "-mtime", "-mmin",
+    "-atime", "-amin", "-ctime", "-cmin", "-newer", "-maxdepth", "-mindepth", "-depth", "-prune", "-not", "-a", "-o", "-and",
+    "-or", "-print", "-print0", "-printf", "-ls", "-user", "-group", "-perm", "-links", "-xdev", "-mount", "-P", "-E",
+}
+FIND_NUMBER = re.compile(r"-\d+[A-Za-z]?")  # the -7 of `-mtime -7`
 SHELL_META = re.compile(r"[;&|<>`$()\\\n]")
 MAX_OUT = 4000
 USER_AGENT = "SmolPaw/0.1 (local agent; https://github.com/aurora7795/smolpaw)"
@@ -87,9 +113,17 @@ def _visible(text: str, one_line: bool = False) -> str:
 LONG_PROMPT_LINES, LONG_PROMPT_CHARS = 20, 1500
 
 
+def _headline(desc: str) -> str:
+    """One line naming an action: the first line, plus an indented target line after a trailing ':' (#172)."""
+    lines = desc.splitlines() or [""]
+    if lines[0].rstrip().endswith(":") and len(lines) > 1 and lines[1].startswith("  "):
+        return f"{lines[0].rstrip()} {lines[1].strip()}"
+    return lines[0]
+
+
 def _ask(prompt: str) -> bool:
     if prompt.count("\n") > LONG_PROMPT_LINES or len(prompt) > LONG_PROMPT_CHARS:
-        prompt += f"\n(approving: {prompt.splitlines()[0]})"  # the first line has scrolled away by now
+        prompt += f"\n(approving: {_headline(prompt)})"  # the first line has scrolled away by now
     reset = "\x1b[0m" if sys.stdout.isatty() else ""  # in case earlier output left text hidden or recoloured
     with _ASK_LOCK:
         return input(f"{reset}\n{prompt} [y/N] ").strip().lower() == "y"
@@ -130,13 +164,16 @@ _log_file: Path | None = None
 
 # --- logging, secrets -------------------------------------------------------------
 
+SERVICE_LINE = re.compile(r"^- (\w[\w-]*): (https?://\S+)((?: \| \w+=\S+)*)\s*$")
+
+
 def services() -> dict[str, dict]:
     """Parse notes.md lines like `- radarr: http://host:7878 | key_env=RADARR_API_KEY | header=X-Api-Key`."""
     found = {}
     if not NOTES.exists():
         return found
-    for line in NOTES.read_text().splitlines():
-        m = re.match(r"^- (\w+): (https?://\S+)((?: \| \w+=\S+)*)\s*$", line)
+    for line in NOTES.read_text(encoding="utf-8").splitlines():
+        m = SERVICE_LINE.match(line)
         if not m:
             continue
         opts = dict(kv.split("=", 1) for kv in m.group(3).split(" | ") if kv)
@@ -147,6 +184,7 @@ def services() -> dict[str, dict]:
 def _secrets() -> list[str]:
     """Every value to mask in output: service keys named in notes.md, and secrets entered on the web page."""
     values = [os.environ.get(s.get("key_env", ""), "") for s in services().values()]
+    values += [_bare_token(v) for v in values]  # a token saved as "Bearer abc" must be masked on its own too (#188)
     logins = [os.environ.get(d.get("pass_env", ""), "") for d in devices().values()]
     return [v for v in values if len(v) >= 8] + [v for v in logins if len(v) >= secret_store.MIN_MASK] + secret_store.values()
 
@@ -241,8 +279,17 @@ def _show(label: str, text: str) -> None:
 def _log(kind: str, **fields) -> None:
     if _log_file:
         entry = {"t": datetime.now().isoformat(timespec="seconds"), "kind": kind, **fields}
-        with _log_file.open("a") as f:
+        with _log_file.open("a", encoding="utf-8") as f:
             f.write(_redact(json.dumps(entry, default=str)) + "\n")
+
+
+def _new_log_path(model: str) -> Path:
+    """A log name no run has used: ':' (Ollama tags) and other characters Windows refuses become '_' (#186)."""
+    stem = f"{datetime.now():%Y%m%d-%H%M%S}-{re.sub(r'[^A-Za-z0-9._-]', '_', model)}"
+    path, n = LOG_DIR / f"{stem}.jsonl", 2
+    while path.exists():  # another run of this model in the same second; "_" sorts after ".", which keeps the order
+        path, n = LOG_DIR / f"{stem}_{n}.jsonl", n + 1
+    return path
 
 
 def start_log(model: str, prompt: str, thread: str | None = None, schedule: str | None = None,
@@ -252,7 +299,7 @@ def start_log(model: str, prompt: str, thread: str | None = None, schedule: str 
     reset_search_count()
     reset_seen(prompt, context, build_instructions())
     LOG_DIR.mkdir(exist_ok=True)
-    _log_file = LOG_DIR / f"{datetime.now():%Y%m%d-%H%M%S}-{model.replace('/', '_')}.jsonl"
+    _log_file = _new_log_path(model)
     _log("start", model=model, prompt=prompt, **({"thread": thread} if thread else {}),
          **({"schedule": schedule} if schedule else {}), **({"backend": backend} if backend else {}))
     return _log_file
@@ -427,7 +474,7 @@ def _approved(desc: str) -> bool:
     ok = CONFIRM(desc)
     _log("confirm", desc=desc, approved=ok)
     if not ok:
-        ACTIONS.append(f"declined: {desc.splitlines()[0]}")
+        ACTIONS.append(f"declined: {_headline(desc)}")
     return ok
 
 
@@ -437,13 +484,30 @@ def _resolve(path: str) -> Path:
     return (WORKSPACE / os.path.expanduser(path)).resolve()
 
 
+def _missing_hint(path: str) -> str:
+    """For a path missing under workspace/ that exists one level up, say so (#175)."""
+    if _resolve(path).exists() or os.path.isabs(os.path.expanduser(path)):
+        return ""
+    rel = path.removeprefix("./")
+    up = f"../{rel}" if rel.strip("./") else ""
+    if up and _in_scope(up) and _resolve(up).exists():
+        return f" Not found in workspace/. Did you mean {up}?"
+    return ""
+
+
 def _in_scope(path: str) -> bool:
     p = _resolve(path)
     return any(p.is_relative_to(base.resolve()) for base in (WORKSPACE, SKILLS))
 
 
+def _plain_name(name: str) -> str:
+    """A file name as a Mac's file system may compare it: without regard to case (which makes the long s of ".\u017f\u017fh"
+    an s) or, on older disks, to invisible characters."""
+    return "".join(c for c in name if unicodedata.category(c) != "Cf").casefold()
+
+
 def _is_secret_file(path: Path) -> bool:
-    return path.name.startswith(".env") or ".ssh" in path.parts
+    return _plain_name(path.name).startswith(".env") or ".ssh" in map(_plain_name, path.parts)
 
 
 # --- undo / reversible writes -----------------------------------------------------
@@ -551,10 +615,59 @@ def _date_argv(argv: list[str]) -> list[str] | None:
     return (["env", f"TZ={tz.group(1)}"] if tz else []) + ["date", *args]
 
 
+def _options_ok(argv: list[str]) -> bool:
+    """Whether every option of a read-only command is on its list."""
+    name, args = argv[0], argv[1:]
+    dashed = [a for a in args if a.startswith("-") and a != "-"]
+    if name == "find":
+        return all(a in FIND_OPTIONS or FIND_NUMBER.fullmatch(a) for a in dashed)
+    allowed = OPTIONS[name]
+    for a in dashed:
+        if a.startswith("--"):
+            if a.split("=", 1)[0] not in allowed["long"]:  # exact names: `--fi=x` is short for an unlisted one
+                return False
+            continue
+        if name in ("head", "grep") and a[1:].isdigit():  # head -5, grep -2
+            continue
+        for letter in a[1:]:
+            if letter in allowed.get("valued", ""):
+                break  # the rest of the token is its value
+            if letter not in allowed["flags"]:
+                return False
+    return True
+
+
+def _recursive(argv: list[str]) -> bool:
+    return argv[0] == "grep" and any(a == "--recursive" or (a.startswith("-") and not a.startswith("--") and set("rR") & set(a))
+                                     for a in argv[1:])
+
+
+def _would_read_secrets(argv: list[str]) -> bool:
+    """Whether a recursive grep would go through a secrets file, or follow a link out of the folders it may read."""
+    if not _recursive(argv):
+        return False
+    roots = [p for p in (_resolve(a) for a in argv[1:] if not a.startswith("-")) if p.is_dir()] or [WORKSPACE.resolve()]
+    for root in roots:
+        for folder, dirs, files in os.walk(root):
+            for name in dirs + files:
+                p = Path(folder) / name
+                if _is_secret_file(p) or (p.is_symlink() and not _in_scope(str(p))):
+                    return True
+    return False
+
+
+def _windows_safe(argv: list[str]) -> bool:
+    """Whether PowerShell will take each argument as the plain file name or text it looks like.
+
+    It reads curly quotes as quotes, expands * ? [ ] itself (after our checks), and `:` names a drive, a provider such
+    as env: or a hidden stream. So only letters, digits and the characters below pass; the rest asks."""
+    return all(c.isalnum() or c in " ._-/=+,@%~#'" for a in argv for c in a)
+
+
 def _read_only_argv(cmd: str) -> list[str] | None:
     """Return argv if cmd is a single read-only command touching only in-scope paths."""
-    if SHELL_META.search(cmd):
-        return None
+    if SHELL_META.search(cmd) or any(unicodedata.category(c) == "Cc" and c != "\t" for c in cmd):
+        return None  # a control character: PowerShell also ends a command at a carriage return
     try:
         argv = shlex.split(cmd)
     except ValueError:
@@ -563,22 +676,56 @@ def _read_only_argv(cmd: str) -> list[str] | None:
         return _date_argv(argv)
     if not argv or argv[0] not in READ_ONLY_CMDS:
         return None
-    if argv[0] == "find" and FIND_UNSAFE & set(argv):
+    if not _options_ok(argv) or (WINDOWS and not _windows_safe(argv)):
         return None
     if not all(_in_scope(a) for a in argv[1:] if not a.startswith("-")):
         return None
     if any(_is_secret_file(_resolve(a)) for a in argv[1:] if not a.startswith("-")):
+        return None
+    if _would_read_secrets(argv):
         return None
     # Expand ~ ourselves: argv runs without a shell, so a literal "~" would otherwise reach the command.
     return argv[:1] + [os.path.expanduser(a) for a in argv[1:]]
 
 
 WINDOWS = platform.system() == "Windows"
+SHELL_TIMEOUT = 60  # seconds
 
 
 def _ps_quote(arg: str) -> str:
     """Quote one argument for PowerShell's single-quoted string syntax (double an embedded quote)."""
     return "'" + arg.replace("'", "''") + "'"
+
+
+KILL_GRACE = 2  # seconds between asking a timed-out command to stop and killing it
+
+
+def _run_limited(argv: list[str] | str, shell: bool = False, timeout: float | None = None) -> subprocess.CompletedProcess:
+    """Run a command in workspace/ with nothing on stdin, so it cannot take what the user types (#179). On a timeout
+    everything it started is stopped too, not only the first process (#181; on Windows only the first)."""
+    timeout = timeout or SHELL_TIMEOUT
+    if WINDOWS:
+        return subprocess.run(argv, shell=shell, cwd=WORKSPACE, capture_output=True, text=True, timeout=timeout,
+                              stdin=subprocess.DEVNULL)
+    proc = subprocess.Popen(argv, shell=shell, cwd=WORKSPACE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            stdin=subprocess.DEVNULL, start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except BaseException:  # a timeout, or Ctrl-C: the new session does not get the terminal's own
+        _stop_group(proc)
+        raise
+    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+
+def _stop_group(proc: subprocess.Popen) -> None:
+    """Stop a command and everything in its process group: SIGTERM, then SIGKILL for whatever is left."""
+    for sig, wait in ((signal.SIGTERM, KILL_GRACE), (signal.SIGKILL, KILL_GRACE)):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, sig)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(wait)
+    for pipe in (proc.stdout, proc.stderr):
+        pipe.close()
 
 
 def _run_argv(argv: list[str]) -> subprocess.CompletedProcess:
@@ -589,23 +736,38 @@ def _run_argv(argv: list[str]) -> subprocess.CompletedProcess:
         # it as a string literal instead of invoking it. shlex.join's POSIX quoting ('"'"') is also
         # not how PowerShell escapes an embedded quote, so arguments are quoted PowerShell-style.
         command = argv[0] + "".join(" " + _ps_quote(a) for a in argv[1:])
-        return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
-                              cwd=WORKSPACE, capture_output=True, text=True, timeout=60)
-    return subprocess.run(argv, cwd=WORKSPACE, capture_output=True, text=True, timeout=60)
+        return _run_limited(["powershell", "-NoProfile", "-NonInteractive", "-Command", command])
+    return _run_limited(argv)
+
+
+def _needs_file(argv: list[str]) -> bool:
+    """Whether a read-only command names no file, so it would read stdin, which is empty here (#179)."""
+    plain, value_next = [], False
+    for a in argv[1:]:
+        if value_next:
+            value_next = False
+        elif a.startswith("-") and a != "-":
+            value_next = a in {"head": {"-n", "-c"}, "grep": {"-A", "-B", "-C", "-m"}}.get(argv[0], set())
+        else:
+            plain.append(a)
+    if argv[0] == "grep":
+        flags = [a for a in argv[1:] if a.startswith("-")]
+        if _recursive(argv):
+            return False
+        return len(plain) < (1 if any(a.startswith(("-e", "--regexp")) for a in flags) else 2) or "-" in plain[1:]
+    return argv[0] in {"cat", "head", "wc"} and (not plain or "-" in plain)
 
 
 def _run_shell_string(command: str) -> subprocess.CompletedProcess:
     """Run an already-approved command line. PowerShell on Windows: shell=True there means cmd.exe,
     which does not understand ls/cat either (those are PowerShell aliases, not cmd.exe built-ins)."""
     if WINDOWS:
-        return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
-                              cwd=WORKSPACE, capture_output=True, text=True, timeout=60)
+        return _run_limited(["powershell", "-NoProfile", "-NonInteractive", "-Command", command])
     # pipefail so a failing first stage of a pipe is not hidden by the last stage's exit 0 (#49)
     bash = shutil.which("bash")
     if bash:
-        return subprocess.run([bash, "-c", "set -o pipefail; " + command], cwd=WORKSPACE,
-                              capture_output=True, text=True, timeout=60)
-    return subprocess.run(command, shell=True, cwd=WORKSPACE, capture_output=True, text=True, timeout=60)
+        return _run_limited([bash, "-c", "set -o pipefail; " + command])
+    return _run_limited(command, shell=True)
 
 
 @tool
@@ -618,6 +780,8 @@ def run_shell(command: str) -> str:
     """
     WORKSPACE.mkdir(exist_ok=True)
     argv = _read_only_argv(command)
+    if argv and _needs_file(argv):
+        return f"ERROR: this {argv[0]} command names no file, so it has nothing to read. Add the file, e.g. `{argv[0]} ... notes.txt`."
     if argv:
         proc = lambda: _run_argv(argv)  # noqa: E731
     else:
@@ -629,7 +793,7 @@ def run_shell(command: str) -> str:
     except subprocess.TimeoutExpired:
         if not argv:
             ACTIONS.append(f"shell timed out, outcome unknown: {command}")
-        return "ERROR: command timed out after 60s. If it changes anything, its outcome is unknown."
+        return f"ERROR: command timed out after {SHELL_TIMEOUT}s and was stopped. If it changes anything, its outcome is unknown."
     except OSError as exc:
         # e.g. the command does not exist on this platform (#33): report cleanly, do not crash the tool call.
         if not argv:
@@ -637,16 +801,16 @@ def run_shell(command: str) -> str:
         return f"ERROR: could not run that command ({exc}). It may not exist on this platform."
     if not argv:
         ACTIONS.append(f"shell exit {r.returncode}: {command}")
-    out = f"exit code {r.returncode}\n{r.stdout}{('[stderr] ' + r.stderr) if r.stderr else ''}"
+    out = _redact(f"exit code {r.returncode}\n{r.stdout}{('[stderr] ' + r.stderr) if r.stderr else ''}")  # before any cut (#183)
     _log("shell", command=command, read_only=bool(argv), exit=r.returncode, output=out[:LOG_OUT])
-    result = _clip(_redact(out), command=True)
+    result = _clip(out, command=True)
     _show(f"$ {command}", result)
     return result
 
 
 # --- ssh devices ------------------------------------------------------------------
 
-DEVICE_LINE = re.compile(r"^- (\w+): ssh (?!-)([A-Za-z0-9._-]+)@(?!-)([A-Za-z0-9._:-]+)((?: \| \w+=\S+)*)\s*$")
+DEVICE_LINE = re.compile(r"^- (\w[\w-]*): ssh (?!-)([A-Za-z0-9._-]+)@(?!-)([A-Za-z0-9._:-]+)((?: \| \w+=\S+)*)\s*$")
 SSH_TIMEOUT = 60
 
 
@@ -659,7 +823,7 @@ def devices() -> dict[str, dict]:
     found = {}
     if not NOTES.exists():
         return found
-    for line in NOTES.read_text().splitlines():
+    for line in NOTES.read_text(encoding="utf-8").splitlines():
         m = DEVICE_LINE.match(line)
         if not m:
             continue
@@ -685,6 +849,47 @@ def apply_devices() -> bool:
     return has
 
 
+NOTE_LIKE = re.compile(r"^\s*[-*+]\s*([^\s:|][^:|]*?)\s*:\s*(https?://\S+|ssh\s+\S+)(.*)$")
+NOTE_OPTIONS = {"service": {"key_env", "header", "get", "auth"}, "device": {"pass_env", "port", "readonly"}}
+
+
+def notes_problems(text: str | None = None) -> list[str]:
+    """Lines of notes.md that look like a service or device but are not read as one, and settings in them that will
+    not work (#187). For the user only; the model never sees it. Names a line by number and name, never by its text."""
+    if text is None:
+        text = NOTES.read_text(encoding="utf-8") if NOTES.exists() else ""
+    found = []
+    for n, line in enumerate(text.splitlines(), 1):
+        m = NOTE_LIKE.match(line)
+        if not m:
+            continue
+        name, target, rest = m.groups()
+        kind = "device" if target.startswith("ssh") else "service"
+        where = f"notes.md line {n} ({_visible(_redact(name), one_line=True)[:40]})"
+        if not (DEVICE_LINE if kind == "device" else SERVICE_LINE).match(line):
+            # "- Radarr spec: https://..." is a noted address, not a service, unless it carries options
+            if kind == "device" or re.search(r"\|\s*\w+\s*=", rest) or not (re.search(r"\s", name) or rest.strip()):
+                why = ("a name can hold only letters, digits, _ and -" if not re.fullmatch(r"\w[\w-]*", name) else
+                       "the form is `- name: " + ("ssh user@host" if kind == "device" else "URL") +
+                       " | option=value`, with single spaces")
+                found.append(f"{where} looks like a {kind} but is not read as one: {why}.")
+            continue
+        opts = dict(kv.split("=", 1) for kv in rest.strip().removeprefix("| ").split(" | ") if "=" in kv)
+        for key in sorted(set(opts) - NOTE_OPTIONS[kind]):
+            found.append(f"{where}: unknown option {key}= is ignored.")
+        if opts.get("auth", "bearer").lower() != "bearer":
+            found.append(f"{where}: only auth=bearer is supported, so the key is not sent.")
+        if opts.get("readonly", "diag") != "diag":
+            found.append(f"{where}: only readonly=diag has an effect, so every command asks.")
+        env = opts.get("key_env") or opts.get("pass_env")
+        if env and not os.environ.get(env):
+            found.append(f"{where}: {_visible(_redact(env), one_line=True)[:40]} is not set, so requests go without it."
+                         if kind == "service" else f"{where}: {_visible(_redact(env), one_line=True)[:40]} is not set, so ssh_run will refuse.")
+        elif kind == "service" and env and len(os.environ[env]) < 8:
+            found.append(f"{where}: its key is under 8 characters, too short to be masked in output and logs.")
+    return found
+
+
 @tool
 @_remember
 def ssh_run(device: str, command: str) -> str:
@@ -701,6 +906,10 @@ def ssh_run(device: str, command: str) -> str:
         return f"ERROR: unknown device {device!r}. Devices in notes.md: {', '.join(known) or 'none'}."
     if not isinstance(command, str) or not command.strip() or len(command) > 2000 or "\0" in command:
         return "ERROR: command must be 1 to 2000 characters."
+    if command.lstrip().startswith("-"):
+        # ssh reads options after the host too, so this would be an option for ssh here, not a command for the device
+        _log("ssh", device=device, command=command, result="refused (starts with -)")
+        return "ERROR: command cannot start with '-'. Start with the program to run on the device, e.g. \"uptime\"."
     pass_env = dev.get("pass_env")
     password = os.environ.get(pass_env, "") if pass_env else ""
     if pass_env and not password:
@@ -710,7 +919,8 @@ def ssh_run(device: str, command: str) -> str:
     where = f"{dev['user']}@{dev['host']}"
     # Every command asks, whatever it is: what runs on the device is opaque from here. The one exception is a device
     # marked `readonly=diag` and a command that matches remote_readonly's fixed forms (#122).
-    read_only = bool(dev.get("readonly")) and remote_readonly.is_read_only(command)
+    names = [*known, *(d["host"] for d in known.values())]  # lookups run free only for these or an IP (#193)
+    read_only = bool(dev.get("readonly")) and remote_readonly.is_read_only(command, names)
     if not read_only and not _approved(f"Run on {device} ({where}) over ssh:\n  {command}"):
         return _declined()
     # argv, never a shell: only the remote side interprets `command`. The password reaches sshpass through the
@@ -738,14 +948,59 @@ def ssh_run(device: str, command: str) -> str:
         _record_ran(device, command, f"exit {r.returncode}")
     else:
         ACTIONS.append(f"ssh {device} exit {r.returncode}: {command}")
-    out = f"exit code {r.returncode}\n{r.stdout}{('[stderr] ' + r.stderr) if r.stderr else ''}"
+    out = _redact(f"exit code {r.returncode}\n{r.stdout}{('[stderr] ' + r.stderr) if r.stderr else ''}")  # before any cut (#183)
     _log("ssh", device=device, command=command, exit=r.returncode, output=out[:LOG_OUT], read_only=read_only)
-    result = _clip(_redact(out), command=True)
+    result = _clip(out, command=True)
     _show(f"ssh {device}: {command}", result)
     return result
 
 
 # --- http -------------------------------------------------------------------------
+
+HTTP_DEADLINE = 60.0  # seconds for a whole reply; the timeout= of requests only limits each wait for more data
+HTTP_MAX_BYTES = 5_000_000
+SPEC_MAX_BYTES = 20_000_000
+
+
+def _capped(r: requests.Response, cap: int | None = None) -> requests.Response:
+    """Read the body of a stream=True reply up to HTTP_DEADLINE and `cap` bytes, then close it (#182).
+
+    An endless reply (an event stream) or a huge download would otherwise hold the run where neither Stop nor the
+    schedule time limit can end it. `r.cut` says why a body is incomplete; it is unset when all of it arrived.
+    """
+    if not isinstance(r, requests.Response):  # a test's stand-in
+        return r
+    cap = cap or HTTP_MAX_BYTES
+    deadline = time.monotonic() + HTTP_DEADLINE
+    chunks, size = [], 0
+    try:
+        while chunk := r.raw.read1(65_536, decode_content=True):
+            chunks.append(chunk)
+            size += len(chunk)
+            if size > cap:
+                r.cut = f"cut at {cap // 1_000_000} MB"
+                break
+            if time.monotonic() > deadline:
+                r.cut = f"still arriving after {HTTP_DEADLINE:.0f}s, so cut"
+                break
+    except urllib3.exceptions.HTTPError as exc:
+        raise requests.ConnectionError(exc) from exc
+    finally:
+        r.close()
+    r._content, r._content_consumed = b"".join(chunks)[:cap], True
+    return r
+
+
+def _cut_note(r: requests.Response) -> str:
+    """" (incomplete: ...)" for a reply _capped() cut short, else ""."""
+    why = getattr(r, "cut", "")
+    return f" (incomplete reply: {why})" if why else ""
+
+
+def _bare_token(value: str) -> str:
+    """A key without the "Bearer " some people save in front of it."""
+    return value[7:].strip() if value[:7].lower() == "bearer " else value
+
 
 def _auth_headers(url: str) -> dict[str, str]:
     u = urlparse(url)
@@ -753,6 +1008,10 @@ def _auth_headers(url: str) -> dict[str, str]:
         s = urlparse(svc["url"])
         if (u.scheme, u.netloc) == (s.scheme, s.netloc) and svc.get("key_env"):
             key = os.environ.get(svc["key_env"], "")
+            if key and "auth" in svc:
+                if svc["auth"].lower() != "bearer":
+                    return {}  # an unknown scheme: do not send the key in a form nobody chose; notes_problems() says so
+                return {svc.get("header", "Authorization"): "Bearer " + _bare_token(key)}
             if key:
                 return {svc.get("header", "X-Api-Key"): key}
     return {}
@@ -771,7 +1030,9 @@ def _is_service(url: str) -> bool:
 class _TextExtractor(HTMLParser):
     """Collect a page's visible text, one line per block element, keeping <main> apart."""
 
-    SKIP = {"script", "style", "noscript", "svg", "template", "head", "nav", "aside", "footer", "form"}
+    SKIP = {"script", "style", "noscript", "svg", "template", "nav", "aside", "footer"}
+    HEAD = {"title", "meta", "link", "base", "script", "style", "noscript", "template"}  # anything else ends <head>
+    CONTROLS = {"select", "button", "textarea"}  # skipped inside a form; the form's own text may be the whole page (#178)
     BLOCK = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section",
              "article", "header", "footer", "table", "ul", "ol", "pre", "blockquote", "title"}
 
@@ -783,10 +1044,21 @@ class _TextExtractor(HTMLParser):
         self.main: list[str] = []
         self.title = ""
         self._skip = 0
+        self._in_head = False
+        self._form = 0
+        self._controls = 0
         self._in_main = 0
         self._in_title = False
 
     def handle_starttag(self, tag, attrs):
+        if tag == "head":
+            self._in_head = True
+        elif tag not in self.HEAD:  # </head> is optional in HTML (#178)
+            self._in_head = False
+        if tag == "form":
+            self._form += 1
+        elif tag in self.CONTROLS and self._form:
+            self._controls += 1
         if tag == "title":
             self._in_title = True
         elif tag in self.SKIP:
@@ -799,6 +1071,13 @@ class _TextExtractor(HTMLParser):
             self._add(" | ")  # else a row's cells run together: 202396thOppenheimer
 
     def handle_endtag(self, tag):
+        if tag == "head":
+            self._in_head = False
+        elif tag == "form" and self._form:
+            self._form -= 1
+            self._controls = 0  # an unclosed control must not hide the rest of the page
+        elif tag in self.CONTROLS and self._controls:
+            self._controls -= 1
         if tag == "title":
             self._in_title = False
         elif tag in self.SKIP and self._skip:
@@ -816,7 +1095,7 @@ class _TextExtractor(HTMLParser):
     def handle_data(self, data):
         if self._in_title:
             self.title += data
-        elif not self._skip:
+        elif not (self._skip or self._in_head or self._controls):
             self._add(re.sub(r"\s+", " ", data))  # line breaks come from block tags only
 
 
@@ -828,12 +1107,19 @@ def html_to_text(html: str) -> str:
     lines = (" ".join(line.split()).removeprefix("| ") for line in text.splitlines())
     body = "\n".join(line for line in lines if line)
     title = " ".join(p.title.split())
+    if not body and html.strip():
+        body = "(no readable text on this page: it may need JavaScript, so its content is unknown)"
     return f"Title: {title}\n{body}" if title else body
 
 
 def _diff_fields(sent: dict, got: dict) -> list[str]:
     """Fields present in both dicts whose values differ, as 'key: sent X, got Y' strings."""
     return [f"{k}: sent {v!r}, got {got[k]!r}" for k, v in sent.items() if k in got and got[k] != v]
+
+
+def _same_place(a: str, b: str) -> bool:
+    """Whether two addresses are the same scheme, machine and port."""
+    return urlparse(a).scheme.lower() == urlparse(b).scheme.lower() and _host_port(a) is not None and _host_port(a) == _host_port(b)
 
 
 def _web_restricted() -> bool:
@@ -863,7 +1149,7 @@ def _vouched_urls() -> set[str]:
     """Noted addresses other than those declaring a `get=ask` service: the line naming a service does not vouch for it."""
     if not NOTES.exists():
         return set()
-    lines = [ln for ln in NOTES.read_text().splitlines() if not re.match(r"^- \w+: https?://.* \| get=(?!free\b)", ln)]
+    lines = [ln for ln in NOTES.read_text(encoding="utf-8").splitlines() if not re.match(r"^- \w[\w-]*: https?://.* \| get=(?!free\b)", ln)]
     return {u.rstrip(".,;:)]>`'\"") for u in re.findall(r"https?://\S+", "\n".join(lines))}
 
 
@@ -880,7 +1166,7 @@ def _noted_urls() -> set[str]:
     """Every full address written anywhere in notes.md, without the punctuation of the sentence around it."""
     if not NOTES.exists():
         return set()
-    return {u.rstrip(".,;:)]>`'\"") for u in re.findall(r"https?://\S+", NOTES.read_text())}
+    return {u.rstrip(".,;:)]>`'\"") for u in re.findall(r"https?://\S+", NOTES.read_text(encoding="utf-8"))}
 
 
 def _web_declined(desc: str, url: str = "", body: bool = False) -> bool:
@@ -901,7 +1187,7 @@ def _web_declined(desc: str, url: str = "", body: bool = False) -> bool:
 
 def _follow_redirects(url: str) -> bool:
     """A service must not be able to send an unprompted read elsewhere; an address the user approved may redirect."""
-    if _get_asks(url):
+    if _get_asks(url) or _auth_headers(url):  # requests keeps a custom key header when a redirect changes host (#177)
         return False
     if UNATTENDED:
         return UNATTENDED_WEB
@@ -919,11 +1205,14 @@ def _verify_write(method: str, url: str, data, r: requests.Response) -> str:
         return ""
     headers = _auth_headers(url)
     skipped = " (not verified: this service asks before a GET)"
+    moved = " (not verified: the follow-up GET was redirected, which is not followed)"
     if method != "POST" and _get_asks(url):
         return skipped
     try:
         if method == "DELETE":
-            check = requests.get(url, headers=headers, timeout=10, hooks=_redirect_hooks())
+            check = _capped(requests.get(url, headers=headers, timeout=10, stream=True, allow_redirects=False))
+            if check.is_redirect:
+                return moved
             if check.status_code == 404:
                 return " (verified: now returns 404)"
             return f" (WARNING: a follow-up GET still returns HTTP {check.status_code} — may not actually be deleted)"
@@ -940,9 +1229,13 @@ def _verify_write(method: str, url: str, data, r: requests.Response) -> str:
             if not target:
                 return " (not verified: no Location header or id in the response)"
             target = urljoin(url, target)
+            if not _same_place(url, target):  # nobody approved that address, and the key is not for it (#177)
+                return " (not verified: the new item's address is on another server)"
             if _get_asks(target):
                 return skipped
-            check = requests.get(target, headers=headers, timeout=10, hooks=_redirect_hooks())
+            check = _capped(requests.get(target, headers=headers, timeout=10, stream=True, allow_redirects=False))
+            if check.is_redirect:
+                return moved
             if check.status_code // 100 != 2:
                 return f" (WARNING: created but a follow-up GET to {target} returned HTTP {check.status_code})"
             note = " (verified: now exists"
@@ -953,11 +1246,13 @@ def _verify_write(method: str, url: str, data, r: requests.Response) -> str:
                     got = None
                 if isinstance(got, dict):
                     diffs = _diff_fields(data, got)
-                    note += f", but mismatched: {'; '.join(diffs)}" if diffs else ", fields match"
+                    note += f", but mismatched: {'; '.join(diffs)}" if diffs else ", fields match" if data.keys() & got.keys() else ""
             return note + ")"
 
         if method in ("PUT", "PATCH"):
-            check = requests.get(url, headers=headers, timeout=10, hooks=_redirect_hooks())
+            check = _capped(requests.get(url, headers=headers, timeout=10, stream=True, allow_redirects=False))
+            if check.is_redirect:
+                return moved
             if check.status_code // 100 != 2:
                 return f" (WARNING: a follow-up GET returned HTTP {check.status_code} — may not have taken effect)"
             if isinstance(data, dict):
@@ -967,7 +1262,8 @@ def _verify_write(method: str, url: str, data, r: requests.Response) -> str:
                     got = None
                 if isinstance(got, dict):
                     diffs = _diff_fields(data, got)
-                    return f" (mismatched: {'; '.join(diffs)})" if diffs else " (verified: fields match)"
+                    if diffs or data.keys() & got.keys():
+                        return f" (mismatched: {'; '.join(diffs)})" if diffs else " (verified: fields match)"
             return " (verified: still exists)"
     except requests.RequestException as exc:
         return f" (could not verify: {type(exc).__name__})"
@@ -1052,7 +1348,8 @@ def http_request(method: str, url: str, body: str = "") -> str:
     try:
         headers = {"User-Agent": USER_AGENT, **_auth_headers(url)}  # some sites refuse requests without one
         # A redirect could lead a restricted run away from the service it was allowed to reach.
-        r = requests.request(method, url, json=data, headers=headers, timeout=30, allow_redirects=_follow_redirects(url), hooks=_redirect_hooks())
+        r = _capped(requests.request(method, url, json=data, headers=headers, timeout=30, stream=True,
+                                     allow_redirects=_follow_redirects(url), hooks=_redirect_hooks()))
     except requests.RequestException as exc:
         if method != "GET":
             ACTIONS.append(f"{method} {url} -> outcome unknown ({type(exc).__name__})")
@@ -1062,7 +1359,7 @@ def http_request(method: str, url: str, body: str = "") -> str:
     _log("http", method=method, url=url, status=r.status_code)
     if _looks_like_html(r) and not _is_service(url):
         # An ordinary web page: give the model its text, not the markup.
-        head = f"HTTP {r.status_code} (web page converted to text)\n"
+        head = f"HTTP {r.status_code} (web page converted to text){_cut_note(r)}\n"
         page = _redact(html_to_text(r.text))
         if len(head) + len(page) <= MAX_OUT:
             return head + page
@@ -1075,7 +1372,7 @@ def http_request(method: str, url: str, body: str = "") -> str:
             "The path is probably wrong, so this is NOT an answer. Do not read anything into the page. "
             "Find the real endpoint (see the api-discovery skill)."
         )
-    return _clip(_redact(f"HTTP {r.status_code}\n{r.text}"))
+    return _clip(_redact(f"HTTP {r.status_code}{_cut_note(r)}\n{r.text}"))
 
 
 def _trim_to_query(text: str, query: str, max_chars: int = 2500, offset: int = 0) -> tuple[str, int]:
@@ -1170,13 +1467,14 @@ def fetch_page(url: str, query: str = "", offset: int = 0) -> str:
         return _declined()
     try:
         headers = {"User-Agent": USER_AGENT, **_auth_headers(url)}
-        r = requests.get(url, headers=headers, timeout=30, allow_redirects=_follow_redirects(url), hooks=_redirect_hooks())
+        r = _capped(requests.get(url, headers=headers, timeout=30, stream=True, allow_redirects=_follow_redirects(url),
+                                 hooks=_redirect_hooks()))
     except requests.RequestException as exc:
         _log("fetch_page", url=url, query=query, status="error", hits=0, result=f"error ({type(exc).__name__})")
         return _clip(_redact(f"ERROR: {exc}"))
     if not r.ok:
         _log("fetch_page", url=url, query=query, status=r.status_code, hits=0, result=f"HTTP {r.status_code}")
-        return _clip(_redact(f"HTTP {r.status_code}\n{r.text[:500]}"))
+        return f"HTTP {r.status_code}\n{_redact(r.text)[:500]}"
 
     if _looks_like_html(r) and _is_service(url):
         # A service from the notes answering with HTML means a wrong API path (its web UI), same as http_request.
@@ -1188,6 +1486,8 @@ def fetch_page(url: str, query: str = "", offset: int = 0) -> str:
         )
     text = html_to_text(r.text) if _looks_like_html(r) else r.text
     shown, hits = _trim_to_query(_redact(text), query, offset=offset)
+    if _cut_note(r):
+        shown = f"[{_cut_note(r).strip(' ()')}]\n{shown}"
     result = shown
     _log("fetch_page", url=url, query=query, offset=offset, status=r.status_code, hits=hits,
          result=f"{hits} hits" if query.strip() else f"{len(result)} chars", text=shown[:LOG_FETCHED])
@@ -1379,7 +1679,11 @@ def openapi_search(spec_url: str, keyword: str = "") -> str:
         if _web_declined(f"openapi_search {_visible(spec_url, one_line=True)}", spec_url):
             return _declined()
         try:
-            r = requests.get(spec_url, timeout=30, allow_redirects=_follow_redirects(spec_url), hooks=_redirect_hooks())
+            r = _capped(requests.get(spec_url, timeout=30, stream=True, allow_redirects=_follow_redirects(spec_url),
+                                     hooks=_redirect_hooks()), SPEC_MAX_BYTES)
+            if _cut_note(r):
+                _log("openapi_search", spec_url=spec_url, keyword=keyword, result=f"error:{_cut_note(r)}")
+                return f"ERROR: {spec_url} could not be read whole{_cut_note(r)}. Call the API itself with http_request instead."
             _SPECS[spec_url] = r.json()
         except (requests.RequestException, ValueError) as exc:
             _log("openapi_search", spec_url=spec_url, keyword=keyword, result=f"error: not a spec ({type(exc).__name__})")
@@ -1435,10 +1739,10 @@ def read_file(path: str, offset: int = 0) -> str:
         _log("read_file", path=path, result="declined")
         return _declined()
     try:
-        content = p.read_text()
+        content = p.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         _log("read_file", path=path, result=f"error ({type(exc).__name__})")
-        return f"ERROR: {exc}"
+        return f"ERROR: {exc}{_missing_hint(path)}"
     _log("read_file", path=path, result="ok")
     return _page(_redact(content), offset)
 
@@ -1454,6 +1758,19 @@ def _size(n: int) -> str:
 LIST_DIR_MAX = 200
 
 
+def _entry_line(e: Path) -> str:
+    """One list_dir line. An entry that cannot be read is still listed: it must not hide the others (#180)."""
+    if e.is_dir():
+        try:
+            return f"{e.name}/  folder, {sum(1 for _ in e.iterdir())} items"
+        except OSError:
+            return f"{e.name}/  folder, contents not readable"
+    try:
+        return f"{e.name}  {_size(e.stat().st_size)}"
+    except OSError:
+        return f"{e.name}  {'broken link' if e.is_symlink() else 'not readable'}"
+
+
 @tool
 @_remember
 def list_dir(path: str = ".") -> str:
@@ -1463,7 +1780,7 @@ def list_dir(path: str = ".") -> str:
         path: Folder path, e.g. "." or "../skills".
     """
     p = _resolve(path)
-    if ".ssh" in p.parts:
+    if ".ssh" in map(_plain_name, p.parts):
         _log("list_dir", path=path, result="blocked (secrets folder)")
         return "BLOCKED: this folder holds secrets and cannot be listed."
     if not _in_scope(path) and not _approved(f"List folder outside workspace/:\n  {_visible(str(p), one_line=True)}"):
@@ -1471,15 +1788,10 @@ def list_dir(path: str = ".") -> str:
         return _declined()
     try:
         entries = sorted(p.iterdir(), key=lambda e: (not e.is_dir(), e.name.lower()))
-        lines = []
-        for e in entries[:LIST_DIR_MAX]:
-            if e.is_dir():
-                lines.append(f"{e.name}/  folder, {sum(1 for _ in e.iterdir())} items")
-            else:
-                lines.append(f"{e.name}  {_size(e.stat().st_size)}")
+        lines = [_entry_line(e) for e in entries[:LIST_DIR_MAX]]
     except OSError as exc:
         _log("list_dir", path=path, result=f"error ({type(exc).__name__})")
-        return f"ERROR: {exc}"
+        return f"ERROR: {exc}{_missing_hint(path)}"
     folders = sum(e.is_dir() for e in entries)
     head = f"{p}: {len(entries)} entries ({folders} folders, {len(entries) - folders} files)"
     if len(entries) > LIST_DIR_MAX:
@@ -1490,20 +1802,36 @@ def list_dir(path: str = ".") -> str:
     return result
 
 
+CHANGED = "ERROR: {} changed while waiting for approval, so nothing was written. Read it again and send the change again."
+
+
+def _state(p: Path) -> str | None:
+    """What a file holds now, as a digest; None if there is no readable file (#184)."""
+    try:
+        with p.open("rb") as fh:
+            digest = hashlib.sha256()
+            while block := fh.read(1_000_000):
+                digest.update(block)
+            return digest.hexdigest()
+    except OSError:
+        return None
+
+
 PREVIEW_LINES, PREVIEW_COLS, PREVIEW_READ = 3, 120, 2000  # what the write prompt shows of the file being replaced (#71)
 
 
 def _replace_preview(p: Path) -> str:
     """For the write prompt: size and first lines of an existing file, so the user sees what a write replaces (#71).
 
-    Empty for a path that is not an existing regular file. Reads at most PREVIEW_READ bytes; redacted like any other output.
+    Empty for a path that is not an existing regular file. Reads PREVIEW_READ bytes and a little more; redacted before it is cut.
     """
     try:
         if not p.is_file():
             return ""
         size = p.stat().st_size
+        spare = max((len(json.dumps(s)) for s in _secrets()), default=0)  # longest form a secret takes, in bytes
         with p.open("rb") as fh:
-            head = fh.read(PREVIEW_READ)
+            head = fh.read(PREVIEW_READ + spare)
     except OSError:
         return ""
     if not size:
@@ -1511,7 +1839,10 @@ def _replace_preview(p: Path) -> str:
     elif b"\0" in head:
         body = "(binary content)"
     else:
-        lines = [ln[:PREVIEW_COLS] for ln in head.decode("utf-8", "replace").splitlines()[:PREVIEW_LINES]]
+        text = _redact(head.decode("utf-8", "replace"))  # before any cut, so no part of a secret is left
+        if size > len(head) and spare:
+            text = text[:-spare]  # one that crosses the end of what was read is not recognised: leave that end out
+        lines = [ln[:PREVIEW_COLS] for ln in text.splitlines()[:PREVIEW_LINES]]
         body = "\n".join(f"| {ln}" for ln in lines)
     return _redact(f"Replaces an existing file ({size:,} bytes). It now starts:\n{body}\n--- new text ---\n")
 
@@ -1529,13 +1860,18 @@ def write_file(path: str, text: str) -> str:
         _log("write_file", path=path, chars=len(text), result="blocked (secrets file)")
         return "BLOCKED: secrets files cannot be written."
     where = "" if _in_scope(path) else "  (OUTSIDE workspace/)"
+    before = _state(p) if p.is_file() else None
     if not _approved(f"Write {len(text)} chars to {_visible(str(p), one_line=True)}{where}:\n{_replace_preview(p)}{text}"):
         _log("write_file", path=path, chars=len(text), result="declined")
         return _declined()
+    if (_state(p) if p.is_file() else None) != before:
+        _log("write_file", path=path, chars=len(text), result="refused (changed during the prompt)")
+        ACTIONS.append(f"not written, it changed during the prompt: {p}")
+        return CHANGED.format(path)
     saved_undo, undo_reason = _save_undo(p)
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text)
+        p.write_text(text, encoding="utf-8")
     except OSError as exc:
         _log("write_file", path=path, chars=len(text), result=f"error ({type(exc).__name__})")
         ACTIONS.append(f"write failed: {p}")
@@ -1616,6 +1952,10 @@ def edit_file(path: str, old: str, new: str) -> str:
     if not _approved(f"Edit {_visible(str(p), one_line=True)}: replace {len(old)} chars with {len(new)}\n- {old}\n+ {new}"):
         _log("edit_file", path=path, result="declined")
         return _declined()
+    if _state(p) != hashlib.sha256(before.encode()).hexdigest():
+        _log("edit_file", path=path, result="refused (changed during the prompt)")
+        ACTIONS.append(f"not edited, it changed during the prompt: {p}")
+        return CHANGED.format(path)
     saved_undo, undo_reason = _save_undo(p)
     try:
         p.write_bytes(after.encode())
@@ -1656,7 +1996,7 @@ def list_skills() -> str:
     _log("list_skills", result=f"{len(files)} skills")
     if not files:
         return "No skills saved yet."
-    return _redact("\n".join(f"{f.stem}: {(f.read_text().splitlines() or [''])[0].lstrip('# ')}" for f in files))
+    return _redact("\n".join(f"{f.stem}: {(f.read_text(encoding='utf-8').splitlines() or [''])[0].lstrip('# ')}" for f in files))
 
 
 @tool
@@ -1671,7 +2011,7 @@ def read_skill(name: str) -> str:
         _log("read_skill", name=name, result="not found")
         return "No such skill. Call list_skills."
     try:
-        content = p.read_text()
+        content = p.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         _log("read_skill", name=name, result=f"error ({type(exc).__name__})")
         raise
@@ -1700,7 +2040,7 @@ def write_skill(name: str, text: str) -> str:
     saved_undo, undo_reason = _save_undo(p)
     try:
         SKILLS.mkdir(exist_ok=True)
-        p.write_text(_redact(text))
+        p.write_text(_redact(text), encoding="utf-8")
     except OSError as exc:
         _log("write_skill", name=name, chars=len(text), result=f"error ({type(exc).__name__})")
         raise
@@ -1735,14 +2075,14 @@ def remember(fact: str) -> str:
     entry = clean_fact if clean_fact.startswith("- ") else f"- {clean_fact}"
     try:
         if MEMORY.exists():
-            text = MEMORY.read_text()
+            text = MEMORY.read_text(encoding="utf-8")
             if text and not text.endswith("\n"):
                 text += "\n"
             text += entry + "\n"
         else:
             text = f"# Memory\n\n{entry}\n"
         MEMORY.parent.mkdir(parents=True, exist_ok=True)
-        MEMORY.write_text(text)
+        MEMORY.write_text(text, encoding="utf-8")
     except OSError as exc:
         ACTIONS.append(f"remember failed: {clean_fact}")
         return f"ERROR: could not save memory ({exc})"
@@ -1763,7 +2103,7 @@ def recall(query: str = "") -> str:
         _log("recall", query=query, hits=0, result="no memory file")
         return "No memories saved yet."
     try:
-        raw = MEMORY.read_text().strip()
+        raw = MEMORY.read_text(encoding="utf-8").strip()
     except OSError as exc:
         _log("recall", query=query, hits=0, result=f"error ({type(exc).__name__})")
         return f"ERROR: {exc}"
@@ -1871,10 +2211,10 @@ def _skill_list_line(listed: list[tuple[str, str]]) -> str:
 
 def instruction_sections() -> list[tuple[str, str]]:
     """SmolPaw's part of the system prompt as (name, text) sections, in order (the prompt budget test sizes each)."""
-    notes = NOTES.read_text() if NOTES.exists() else "(no notes.md found)"
+    notes = NOTES.read_text(encoding="utf-8") if NOTES.exists() else "(no notes.md found)"
     inline, listed = [], []
     for f in sorted(SKILLS.glob("*.md")) if SKILLS.exists() else []:
-        text = f.read_text()
+        text = f.read_text(encoding="utf-8")
         (inline if len(text) <= INLINE_SKILL_MAX else listed).append((f.stem, text))
     parts = [("guidance", GUIDANCE), ("home folder", f"Home folder: {Path.home()}. Shell commands start in workspace/. File tools take paths relative to workspace/; you can reach the home folder, e.g. Downloads, by full path or ~ (the user is asked first)."), ("notes.md", f"--- notes.md ---\n{notes}")]
     parts += [(f"skill: {name}", f"--- skill: {name} ---\n{text}") for name, text in inline]

@@ -344,7 +344,17 @@ check("set_enabled() returns True when found", schedules.set_enabled(sid1, False
 loaded_disabled = [s for s in schedules.load() if s["id"] == sid1][0]
 check("set_enabled() persists False", loaded_disabled["enabled"] is False)
 check("set_enabled() returns False for unknown id", schedules.set_enabled("nonexistent", True) is False)
-schedules.set_enabled(sid1, True)
+_day = datetime(2026, 12, 1, 12, 0)
+_daily = schedules.add("daily", "0 7 * * *", now=_day)
+schedules.set_enabled(_daily["id"], True, now=_day + timedelta(days=5))
+check("enabling one that is already on leaves its next run alone (a missed slot still runs)",
+      next(s for s in schedules.load() if s["id"] == _daily["id"])["next_run"] == _daily["next_run"])
+schedules.set_enabled(_daily["id"], False)
+schedules.set_enabled(_daily["id"], True, now=_day + timedelta(days=10))
+check("switching a schedule back on does not make it due at once (#185)",
+      next(s for s in schedules.load() if s["id"] == _daily["id"])["next_run"] == "2026-12-12T07:00:00")
+schedules.remove(_daily["id"])
+schedules.set_enabled(sid1, True, now=datetime(2026, 10, 26, 8, 0))
 check("set_enabled() restores True", [s for s in schedules.load() if s["id"] == sid1][0]["enabled"] is True)
 
 # due()
@@ -355,7 +365,7 @@ check("due() at next_run returns schedule", len(due_at_9) >= 1 and any(s["id"] =
 # Disabled schedule is never due
 schedules.set_enabled(sid1, False)
 check("due() skips disabled schedules", not any(s["id"] == sid1 for s in schedules.due(datetime(2026, 10, 26, 9, 0))))
-schedules.set_enabled(sid1, True)
+schedules.set_enabled(sid1, True, now=datetime(2026, 10, 26, 8, 0))
 
 # mark_ran()
 schedules.mark_ran(sid1, datetime(2026, 10, 26, 9, 0))
@@ -543,14 +553,24 @@ schedules.mark_outcome(sid_out, "timeout")
 after_timeout = [s for s in schedules.load() if s["id"] == sid_out][0]
 check("mark_outcome stores timeout status", after_timeout.get("last_status") == "timeout" and after_timeout.get("last_error") == "")
 
-# mark_ran sets "running" and clears a previous error
+# mark_running sets "running" and clears a previous error; mark_ran leaves the status alone (#194)
 schedules.mark_outcome(sid_out, "error", "RuntimeError")
 loaded_err = [s for s in schedules.load() if s["id"] == sid_out][0]
 check("status is error before mark_ran", loaded_err.get("last_status") == "error" and loaded_err.get("last_error") == "RuntimeError")
-schedules.mark_ran(sid_out, datetime(2026, 10, 26, 12, 5))
+prev = schedules.mark_running(sid_out)
 loaded_after_ran = [s for s in schedules.load() if s["id"] == sid_out][0]
-check("mark_ran sets last_status to running", loaded_after_ran.get("last_status") == "running")
-check("mark_ran clears last_error", loaded_after_ran.get("last_error") == "")
+check("mark_running returns the previous status and error", prev == ("error", "RuntimeError"))
+check("mark_running sets last_status to running", loaded_after_ran.get("last_status") == "running")
+check("mark_running clears last_error", loaded_after_ran.get("last_error") == "")
+schedules.mark_outcome(sid_out, "ok")
+schedules.mark_ran(sid_out, datetime(2026, 10, 26, 12, 5))
+kept = [s for s in schedules.load() if s["id"] == sid_out][0]
+check("mark_ran leaves a stored outcome alone", kept.get("last_status") == "ok")
+schedules.mark_running(sid_out)
+schedules.restore_status(sid_out, prev)
+restored = [s for s in schedules.load() if s["id"] == sid_out][0]
+check("restore_status puts the previous status back",
+      (restored.get("last_status"), restored.get("last_error")) == ("error", "RuntimeError"))
 
 # a schedule with no last_status field loads and behaves as before
 old_entry = {

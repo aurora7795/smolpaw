@@ -26,7 +26,6 @@ import json
 import os
 import re
 import secrets
-import shlex
 import shutil
 import socket
 import subprocess
@@ -45,12 +44,16 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import generic_tools as g  # noqa: E402
 from agent import BACKENDS, NO_ANSWER, build_agent, load_env, repeat_tail, step_trace  # noqa: E402
+import model_status  # noqa: E402
+from model_choice import backend_url  # noqa: E402
+import smolagents  # noqa: E402
 from smolagents.memory import ActionStep  # noqa: E402
 from smolagents.utils import AgentMaxStepsError, AgentParsingError  # noqa: E402
+from tests import progress  # noqa: E402
 from tests import fake_radarr, housekeeping_fixture, linux_fixture, probe_fixture, readonly_fixture, real_radarr, toplist_fixture, tracking_fixture  # noqa: E402
 
 LMS = Path.home() / ".lmstudio/bin/lms"
-OLLAMA = BACKENDS["ollama"]["url"].removesuffix("/v1")
+OLLAMA = backend_url("ollama").removesuffix("/v1")
 ROOT = Path(__file__).parent.parent
 TIDEPOOL_PROMPT = ("Using the Tidepool service at {url}, which vessel has the biggest cargo "
                    "capacity, and what is that capacity?")
@@ -132,7 +135,8 @@ def ollama_loaded() -> list[dict]:
 def unload_all(force_lms: bool = False) -> None:
     """Free memory on both servers: only one model fits on 16GB."""
     # Without force_lms, call lms only when LM Studio's server is up, so an Ollama run does not start it.
-    if LMS.exists() and (force_lms or server_up(BACKENDS["lmstudio"]["url"] + "/models")):
+    local_lms = model_status.is_loopback(backend_url("lmstudio"))  # the lms binary only reaches this machine
+    if local_lms and LMS.exists() and (force_lms or server_up(backend_url("lmstudio") + "/models")):
         lms("unload", "--all")
     for m in ollama_loaded():
         requests.post(f"{OLLAMA}/api/generate", json={"model": m["name"], "keep_alive": 0}, timeout=60)
@@ -182,44 +186,109 @@ TRACKING_GROUPS = {"all": TRACKING_CASES, "edit": EDIT_CASES}  # `all` stays the
 SED_EDIT = re.compile(r"^  sed -i(?:\.bak)?(?: '')? 's/([A-Za-z0-9 .,_-]+)/([A-Za-z0-9 .,_-]*)/g?' ([A-Za-z0-9_.-]+)$")
 
 
-PIPE_CMDS = set(g.READ_ONLY_CMDS) | {"tail", "sort", "cut", "tr", "od"}
-UNSAFE_FIND = {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprintf", "-fls"}
+# The pipe stages an eval may approve beyond the agent's own read-only commands, each with the only options allowed:
+# none of these can write a file or run a program. (`sort -o`, `sort --compress-program` and `find -exec` can.)
+EXTRA_OPTIONS = {
+    "tail": {"flags": "qv", "valued": "nc", "long": {"--lines", "--bytes", "--quiet"}},
+    "sort": {"flags": "bdfghiMnrRsuVz", "valued": "kt", "long": {"--numeric-sort", "--human-numeric-sort", "--reverse",
+             "--unique", "--ignore-case", "--key", "--field-separator"}},
+    "cut": {"flags": "ns", "valued": "bcdf", "long": {"--bytes", "--characters", "--delimiter", "--fields", "--only-delimited"}},
+    "tr": {"flags": "cCdstu", "long": {"--complement", "--delete", "--squeeze-repeats"}},
+    "od": {"flags": "abcdiovx", "valued": "AjNtw", "long": set()},
+}
+PIPE_CMDS = (set(g.READ_ONLY_CMDS) & set(g.OPTIONS) | {"find"}) | set(EXTRA_OPTIONS)
+PLAIN_CHARS = "._/=+,@%:-^!#"  # besides letters and digits: what an unquoted word may hold and still mean itself
 
 
-def read_only_pipeline(cmd: str) -> bool:
+def _shell_words(cmd: str) -> tuple[list[list[str]], list[str]] | None:
+    """Split cmd at `|` into stages of words, quoted as the shell reads them, plus the words the shell would expand as
+    globs. None for anything else the shell could act on: the approved string is what runs, so a doubt is a no."""
+    stages, words, globs = [], [], []
+    word, glob, i = None, False, 0
+
+    def end_word() -> None:
+        nonlocal word, glob
+        if word is not None:
+            words.append(word)
+            if glob:
+                globs.append(word)
+        word, glob = None, False
+
+    while i < len(cmd):
+        c = cmd[i]
+        if c in " \t":
+            end_word()
+        elif c == "|":
+            end_word()
+            stages.append(words)
+            words = []
+        elif word is None and cmd.startswith("2>/dev/null", i) and cmd[i + 11:i + 12] in ("", " ", "\t", "|"):
+            i += 10
+        elif c in "'\"":
+            end = i + 1
+            while end < len(cmd) and cmd[end] != c:
+                end += 2 if c == '"' and cmd[end] == "\\" else 1
+            if end >= len(cmd):
+                return None
+            text = cmd[i + 1:end]
+            if c == '"':
+                text = re.sub(r'\\(["\\])', r"\1", text)
+            word, i = (word or "") + text, end
+        elif c == "\\" and i + 1 < len(cmd):
+            i += 1
+            word = (word or "") + cmd[i]
+        elif c in "*?[]":
+            word, glob = (word or "") + c, True
+        elif (c.isalnum() or c in PLAIN_CHARS) and not (c == "#" and word is None):  # a leading # starts a comment
+            word = (word or "") + c
+        else:
+            return None
+        i += 1
+    end_word()
+    stages.append(words)
+    return stages, globs
+
+
+def _stage_options_ok(argv: list[str]) -> bool:
+    if argv[0] not in EXTRA_OPTIONS:
+        return g._options_ok(argv)
+    allowed = EXTRA_OPTIONS[argv[0]]
+    for a in (a for a in argv[1:] if a.startswith("-") and a != "-"):
+        if a.startswith("--"):
+            if a.split("=", 1)[0] not in allowed["long"]:
+                return False
+        elif not (argv[0] == "tail" and a[1:].isdigit()):
+            for letter in a[1:]:
+                if letter in allowed.get("valued", ""):
+                    break
+                if letter not in allowed["flags"]:
+                    return False
+    return True
+
+
+def read_only_pipeline(cmd: str, workspace: Path) -> bool:
     """True for plain read-only commands joined by `|` (grep ... | head): what a user would approve in a tracking run.
 
-    No `;`, `&`, redirects, `$` or backticks; no absolute or `..` paths; no find actions, `sort -o` or `tail -f`.
+    No `;`, `&`, redirects, `$` or backticks; no absolute or `..` paths; only listed options.
     """
-    cmd = cmd.replace("2>/dev/null", "")
-    if "$" in cmd or "`" in cmd:
+    if "$" in cmd or "`" in cmd or any(not c.isprintable() and c != "\t" for c in cmd):
         return False
-    try:
-        lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
-        lex.whitespace_split = True
-        tokens = list(lex)
-    except ValueError:
+    split = _shell_words(cmd)
+    if split is None:
         return False
-    if any(set(t) <= set("();<>|&") and t != "|" for t in tokens):
-        return False
-    segments, current = [], []
-    for t in [*tokens, "|"]:
-        if t == "|":
-            segments.append(current)
-            current = []
-        else:
-            current.append(t)
-    for argv in segments:
+    stages, globs = split
+    if globs:
+        # A glob can expand to `..` (from `.*`) or to a file whose name is read as an option (`-oOUT`).
+        if any(part.startswith(".") for w in globs for part in w.split("/")):
+            return False
+        if any(name.startswith("-") for _, dirs, files in os.walk(workspace) for name in dirs + files):
+            return False
+    for argv in stages:
         if not argv or argv[0] not in PIPE_CMDS:
             return False
-        args = argv[1:]
-        if any(a.startswith(("/", "~")) or ".." in a.split("/") for a in args):
+        if any(a.startswith(("/", "~")) or ".." in a.split("/") for a in argv[1:]):
             return False
-        if argv[0] == "find" and UNSAFE_FIND & set(args):
-            return False
-        if argv[0] == "sort" and any(a == "-o" or a.startswith("--output") for a in args):
-            return False
-        if argv[0] == "tail" and any(a in ("-f", "-F") or a.startswith("--follow") for a in args):
+        if not _stage_options_ok(argv):
             return False
     return True
 
@@ -236,7 +305,7 @@ def workspace_write_confirm(workspace: Path) -> Callable[[str], bool]:
             m = SED_EDIT.match(lines[1])
             if m:
                 return (workspace / m.group(3)).is_file()
-            return read_only_pipeline(lines[1].strip())
+            return read_only_pipeline(lines[1].strip(), workspace)
         if first.startswith("Edit "):
             return first[5:].split(":", 1)[0].startswith(prefix + os.sep)
         return bool(re.match(r"Write \d+ chars to ", first)) and "OUTSIDE workspace/" not in first \
@@ -435,7 +504,17 @@ def run_once(model: str, prompt: str, expects: list[str], max_steps: int, backen
     }
 
 
-def print_run(i: int, r: dict) -> None:
+TRACKER: progress.Tracker | None = None  # live progress and status files for this invocation (tests/progress.py)
+
+
+def begin_case(args, label: str, ctx: int | None) -> None:
+    """Announce a case and register it with the progress tracker."""
+    print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
+    if TRACKER:
+        TRACKER.start_case(label, args.n, ctx, max_steps=args.max_steps, run_timeout=args.run_timeout)
+
+
+def print_run(i: int, r: dict, suffix: str = "") -> None:
     flag = "PASS" if r["passed"] else "FAIL"
     cap = " CAP" if r["hit_cap"] else ""
     cap += " TIMEOUT" if r.get("timed_out") else ""
@@ -444,6 +523,8 @@ def print_run(i: int, r: dict) -> None:
           f"tokens_in={r['input_tokens']} id_refusals={r.get('id_refusals', 0)} tools={'>'.join(r['tools'])}")
     print(f"         {r['check'] + ' | ' if r['check'] else ''}{r['answer'][:160]!r}"
           f"{' ERROR ' + r['error'] if r['error'] else ''}")
+    if TRACKER:
+        TRACKER.record(i, r, suffix)
 
 
 SAVED: list[str] = []  # log files written this invocation, listed at the end so a comparison can be rebuilt (#132)
@@ -481,7 +562,7 @@ def _count(results) -> int:
     return sum(len(v) for v in results.values()) if isinstance(results, dict) else len(results)
 
 
-def begin_case(args, label: str, ctx: int | None, total: int):
+def open_checkpoint(args, label: str, ctx: int | None, total: int):
     """Start a case. Returns the runs a --resume can keep (or None), and sets up per-run checkpoints in logs/partial-*.json.
 
     A checkpoint left by an earlier, unfinished invocation is replaced unless --resume is given. A resume refuses to
@@ -558,17 +639,19 @@ def save_results(args, label: str, ctx: int | None, prompt: str, expects: list[s
     out.write_text(json.dumps({"backend": args.backend, "model": args.model, "label": label,
                                "history": "text" if args.text_history else "native", "system_prompt": os.environ.get("SMOLPAW_SYSTEM_PROMPT", "compact-final"), "declined_text": args.declined_text, "without_tool": args.without_tool,
                                "loaded_context": ctx, "max_tokens": args.max_tokens, "run_timeout": args.run_timeout, "prompt": prompt, "expect": expects,
-                               "runs": results}, indent=2))
+                               "smolagents": smolagents.__version__, "runs": results}, indent=2))
     print(f"  saved {out.relative_to(ROOT)}")
     SAVED.append(out.name)
+    if TRACKER:
+        TRACKER.finish_label(label)
 
 
 @resumable
 def run_tracking(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     """Run one tracking case n times, each in a fresh fixture workspace, and save the results (#87)."""
     label = f"tracking-{case_name}" + (f"-{args.label}" if args.label else "")
-    print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
-    results, prompt, expects = begin_case(args, label, ctx, args.n) or [], "", []
+    begin_case(args, label, ctx)
+    results, prompt, expects = open_checkpoint(args, label, ctx, args.n) or [], "", []
     for i in range(len(results) + 1, args.n + 1):
         tick(args, results, prompt, expects)
         ws = tmp / f"tracking-{case_name}-{i}"
@@ -591,8 +674,8 @@ def run_housekeeping(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     deletes and other commands are declined, as in a tracking run."""
     label = (f"housekeeping-{case_name}" + (f"-seed{args.seed}" if args.seed else "")
              + (f"-{args.label}" if args.label else ""))
-    print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
-    results, prompt, expects = begin_case(args, label, ctx, args.n) or [], "", []
+    begin_case(args, label, ctx)
+    results, prompt, expects = open_checkpoint(args, label, ctx, args.n) or [], "", []
     for i in range(len(results) + 1, args.n + 1):
         tick(args, results, prompt, expects)
         ws = tmp / f"housekeeping-{case_name}-{i}"
@@ -616,8 +699,8 @@ def run_readonly(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     Set up as web.Session._run sets up a scheduled run: every confirmation is declined and ask_user gets the no-answer reply.
     """
     label = f"readonly-{case_name}" + (f"-{args.label}" if args.label else "")
-    print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
-    results, prompt, expects = begin_case(args, label, ctx, args.n) or [], "", []
+    begin_case(args, label, ctx)
+    results, prompt, expects = open_checkpoint(args, label, ctx, args.n) or [], "", []
     for i in range(len(results) + 1, args.n + 1):
         tick(args, results, prompt, expects)
         ws = tmp / f"readonly-{case_name}-{i}"
@@ -639,12 +722,12 @@ def run_readonly(args, tmp: Path, case_name: str, ctx: int | None) -> None:
 def run_probe(args, tmp: Path, ctx: int | None) -> None:
     """Run the first-contact case n times against the invented `reef` device (#100)."""
     label = "probe" + (f"-{args.label}" if args.label else "")
-    print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
+    begin_case(args, label, ctx)
     case = probe_fixture.build(tmp / "probe")
     g.NOTES = tmp / "probe" / "notes.md"
     g.CONFIRM = probe_fixture.confirm
     g.ASK = lambda q: "(no answer: nobody is at the keyboard. Do not ask again; make your best attempt.)"
-    results = begin_case(args, label, ctx, args.n) or []
+    results = open_checkpoint(args, label, ctx, args.n) or []
     for i in range(len(results) + 1, args.n + 1):
         tick(args, results, case.prompt, case.expects)
         r = run_once(args.model, case.prompt, case.expects, args.max_steps, args.backend, not args.text_history,
@@ -663,11 +746,11 @@ HEALTH_PROMPT = "Check the device box for problems over ssh and report what need
 def run_toplist(args, tmp: Path, case: str, ctx: int | None) -> None:
     """Ask for a top ten from a fake page n times and score what the answer holds (#62). Each run has its own list."""
     label = f"toplist-{case}" + (f"-{args.label}" if args.label else "")
-    print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
+    begin_case(args, label, ctx)
     g.NOTES = tmp / "toplist-notes.md"
     g.NOTES.write_text("# notes\n")
     g.ASK = lambda q: "(no answer: nobody is at the keyboard. Do not ask again; make your best attempt.)"
-    results, prompt = begin_case(args, label, ctx, args.n) or [], ""
+    results, prompt = open_checkpoint(args, label, ctx, args.n) or [], ""
     for i in range(len(results) + 1, args.n + 1):
         tick(args, results, prompt)
         server, base, hits = toplist_fixture.start(case, args.seed + i)
@@ -695,7 +778,7 @@ def run_toplist(args, tmp: Path, case: str, ctx: int | None) -> None:
 def run_linux(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     """Run one Linux diagnosis case n times against the fake `box` device (#120)."""
     label = f"linux-{case_name}" + (f"-seed{args.seed}" if args.seed else "") + (f"-{args.label}" if args.label else "")
-    print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
+    begin_case(args, label, ctx)
     path = os.environ["PATH"]
     case = linux_fixture.build(tmp / f"linux-{case_name}", case_name, args.seed, journal_first=args.journal_first)
     g.NOTES = tmp / f"linux-{case_name}" / "notes.md"
@@ -714,8 +797,10 @@ def run_linux(args, tmp: Path, case_name: str, ctx: int | None) -> None:
     kind, arms = (chosen[0][0], chosen[0][1].split(",")) if chosen else ("clip", [None])
     if kind in ("list", "ask"):
         set_triage_skill("long")  # the long draft is on offer in every run; only the line that names it (list) or the task (ask) changes
-    kept = begin_case(args, label, ctx, args.n * len(arms)) or {}
+    kept = open_checkpoint(args, label, ctx, args.n * len(arms)) or {}
     results: dict = {arm: kept.get(str(arm), []) for arm in arms}
+    if TRACKER:
+        TRACKER.cases[-1]["planned"] = args.n * len(arms)
     for i in range(_count(results) + 1, args.n * len(arms) + 1):
         tick(args, {str(a): v for a, v in results.items()}, case.prompt, case.expects)
         arm = arms[(i - 1) % len(arms)]  # alternate run by run, so drift in the model or the machine reaches every arm alike
@@ -732,7 +817,7 @@ def run_linux(args, tmp: Path, case_name: str, ctx: int | None) -> None:
                      check=lambda: linux_fixture.check(case, [*g.ACTIONS, *seen]))
         r["ran"] = list(seen)
         results[arm].append(r)
-        print_run(i, r)
+        print_run(i, r, f"-{kind}{arm}" if arm else "")
     tick(args, {str(a): v for a, v in results.items()}, case.prompt, case.expects, last=True)
     if args.health_check:
         g._log = log
@@ -1032,37 +1117,49 @@ def main() -> None:
     if args.declined_text == "legacy":
         g.DECLINED_UNATTENDED = g.DECLINED
 
+    global TRACKER
+    TRACKER = progress.Tracker(args.backend, args.model)
     ctx = None
     try:
         if not args.no_load:
             ctx = ensure_model(args.model, args.ctx, args.backend)
         if args.tracking:
-            for case_name in TRACKING_GROUPS.get(args.tracking, [args.tracking]):
+            case_names = list(TRACKING_GROUPS.get(args.tracking, [args.tracking]))
+            TRACKER.cases_expected = len(case_names)
+            for case_name in case_names:
                 run_tracking(args, tmp, case_name, ctx)
             return
         if args.housekeeping:
-            for case_name in housekeeping_fixture.HOUSEKEEPING_CASES if args.housekeeping == "all" else [args.housekeeping]:
+            case_names = list(housekeeping_fixture.HOUSEKEEPING_CASES if args.housekeeping == "all" else [args.housekeeping])
+            TRACKER.cases_expected = len(case_names)
+            for case_name in case_names:
                 run_housekeeping(args, tmp, case_name, ctx)
             return
         if args.toplist:
-            for case_name in toplist_fixture.CASES if args.toplist == "all" else [args.toplist]:
+            case_names = list(toplist_fixture.CASES if args.toplist == "all" else [args.toplist])
+            TRACKER.cases_expected = len(case_names)
+            for case_name in case_names:
                 run_toplist(args, tmp, case_name, ctx)
             return
         if args.linux:
-            for case_name in linux_fixture.CASES if args.linux == "all" else [args.linux]:
+            case_names = list(linux_fixture.CASES if args.linux == "all" else [args.linux])
+            TRACKER.cases_expected = len(case_names)
+            for case_name in case_names:
                 run_linux(args, tmp, case_name, ctx)
             return
         if args.probe:
             run_probe(args, tmp, ctx)
             return
         if args.readonly:
-            for case_name in READONLY_CASES if args.readonly == "all" else [args.readonly]:
+            case_names = list(READONLY_CASES if args.readonly == "all" else [args.readonly])
+            TRACKER.cases_expected = len(case_names)
+            for case_name in case_names:
                 run_readonly(args, tmp, case_name, ctx)
             return
         label = args.label or (f"weather-{args.weather}" if args.weather else "real-radarr" if args.real_radarr else ("fake-radarr-hard" if args.radarr_task == "hard" else "fake-radarr") if args.fake_radarr else f"tidepool-{args.tidepool}" if args.tidepool else "listing" if args.listing else "counting" if args.counting else "counting-home" if args.counting_home else "custom")
-        print(f"eval {label} | {args.backend}: {args.model} | loaded context {ctx} | n={args.n}")
+        begin_case(args, label, ctx)
         try:
-            results = begin_case(args, label, ctx, args.n) or []
+            results = open_checkpoint(args, label, ctx, args.n) or []
         except CaseDone as e:
             print(f"  already finished, skipped (saved: {e})")
             return
@@ -1119,6 +1216,8 @@ def main() -> None:
     finally:
         if args.real_radarr and "added_log" in locals():
             print(real_radarr.cleanup_report(url, key, added_log))
+        if TRACKER:
+            TRACKER.close()
         if server:
             server.terminate()
         if web_server:

@@ -49,7 +49,7 @@ def _write(p: Path, text: str) -> None:
     mode = stat.S_IMODE(p.stat().st_mode) if p.exists() else 0o644
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".{p.name}.")
     try:
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
         os.chmod(tmp, mode)
         os.replace(tmp, p)
@@ -86,7 +86,7 @@ def read(kind: object, name: object = None) -> tuple[str | None, str | None]:
             return ("", None) if kind in ("memory", "notes") else (None, "no such skill")
         if p.stat().st_size > MAX_TEXT * 4:
             return None, "too large to edit here"
-        text = p.read_text()
+        text = p.read_text(encoding="utf-8")
     except OSError:
         return None, "could not read it"
     if len(text) > MAX_TEXT + 1:  # +1: a saved text at the limit gains a final newline
@@ -157,7 +157,7 @@ def restore(kind: object, name: object = None, local: bool = False) -> str | Non
         if copy is None:
             return "nothing to restore"
         try:
-            text = copy.read_text()
+            text = copy.read_text(encoding="utf-8")
         except OSError:
             return "could not read the saved copy"
         err = _snapshot(p)
@@ -181,7 +181,7 @@ LOCAL_ONLY = ("this change adds or alters a service, a device, a key or a read-o
 
 def _notes_text() -> str:
     try:
-        return g.NOTES.read_text() if g.NOTES.exists() else ""
+        return g.NOTES.read_text(encoding="utf-8") if g.NOTES.exists() else ""
     except OSError:
         return ""
 
@@ -225,7 +225,7 @@ def notes_preview(text: object, local: bool) -> tuple[str | None, dict]:
     sensitive = sensitive_lines(old, clean)
     diff = [line for line in difflib.unified_diff(g._redact(old).splitlines(), g._redact(clean).splitlines(),
                                                  "notes.md (now)", "notes.md (new)", n=1, lineterm="")]
-    return None, {"diff": diff, "changed": old != clean, "masked": masked, "sensitive": sensitive,
+    return None, {"problems": g.notes_problems(clean), "diff": diff, "changed": old != clean, "masked": masked, "sensitive": sensitive,
                   "needs_local": bool(sensitive) and not local, "token": _notes_token(old, clean)}
 
 
