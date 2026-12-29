@@ -114,6 +114,10 @@ counts the distinct transcripts. If most repeat exactly, the model is near-deter
 Keep `logs/` outside any git worktree you will delete (it is gitignored, so deleting the worktree deletes the evidence):
 run evals from the main checkout, or copy the `logs/eval-*.json` files out first.
 
+## Turning a failure into an eval case
+
+`.venv/bin/python tests/case_from_log.py --list` shows logs that went wrong; `.venv/bin/python tests/case_from_log.py logs/<run>.jsonl` writes `tests/drafts/<name>.py` with the request, what the model saw, the failing calls and the answer. Write its `build`, `EXPECTS` and `check` (judged on disk or service state, not the spoken answer), read the whole file for private data, then move it out of `tests/drafts/` as a normal reviewed change.
+
 ## Sending findings back
 
 Every request writes one file to `logs/` (gitignored, already redacted — no keys ever reach the

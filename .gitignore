@@ -26,6 +26,7 @@ build/
 notes.md
 memory.md
 logs/
+tests/drafts/
 .undo/
 schedules.json
 workspace/*
