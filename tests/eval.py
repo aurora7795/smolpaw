@@ -45,6 +45,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import generic_tools as g  # noqa: E402
 from agent import BACKENDS, NO_ANSWER, build_agent, load_env, repeat_tail, step_trace  # noqa: E402
 import model_status  # noqa: E402
+import preflight  # noqa: E402
 from model_choice import backend_url  # noqa: E402
 import smolagents  # noqa: E402
 from smolagents.memory import ActionStep  # noqa: E402
@@ -952,6 +953,9 @@ def main() -> None:
     ap.add_argument("--stop-by", metavar="HH:MM", default=None,
                     help="local time (today, or tomorrow if already past). Starts no run that could outlast it (--run-timeout "
                          "is the bound), saves, and exits with code 3 so a later --resume carries on")
+    ap.add_argument("--preflight", action="store_true",
+                    help="before anything runs, check the model server lists --model and the disk has room; on failure "
+                         "write logs/last_failure.txt and exit 1 (#201). Any later crash also writes that note")
     ap.add_argument("--label", default="")
     ap.add_argument("--declined-text", choices=["report", "legacy"], default="report",
                     help="what a declined action says in an unattended case (--readonly, --housekeeping) (#90): "
@@ -983,6 +987,11 @@ def main() -> None:
         os.environ["SMOLPAW_SYSTEM_PROMPT"] = args.system_prompt
 
     load_env()
+    if args.preflight:
+        problems = [f"{n}: {p}" for n, p in preflight.run_checks(args.backend, args.model) if p]
+        if problems:
+            preflight.write_note("eval pre-flight", "; ".join(problems))
+            raise SystemExit("pre-flight failed (see logs/last_failure.txt): " + "; ".join(problems))
     if args.noted_url:
         preload_spec(args.noted_url)
     tmp = Path(tempfile.mkdtemp())
@@ -1218,4 +1227,12 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit as exc:  # a message or a non-zero code is a failure; 0 and 3 (--stop-by) are not
+        if isinstance(exc.code, str) and not str(exc.code).startswith("pre-flight failed"):
+            preflight.write_note("eval", exc.code)
+        raise
+    except Exception as exc:  # noqa: BLE001 - leave the cause for the morning, then fail as before
+        preflight.write_note("eval", f"{type(exc).__name__}: {exc}")
+        raise
