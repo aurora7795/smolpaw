@@ -106,6 +106,12 @@ stops by that rule, with the two arms interleaved round by round, use `tests/gat
 it needs a model server). A pilot run made with the same `--label`, model, settings and code is picked up by its
 `--resume` and counts as the gate's first runs.
 
+Every gate comparison can be recorded in an append-only ledger, `logs/ledger.jsonl` (gitignored): `tests/gate_interleaved.sh` adds a row when it
+decides, `compare_runs.py --ledger [--task NAME]` adds one per model, and `.venv/bin/python tests/ledger.py render [--task T] [--model M] [--paths]`
+prints the rows as a table for RESULTS.md (the rule that RESULTS.md needs a committed script and fixture still holds). To see the models side by side,
+`.venv/bin/python tests/model_table.py 'logs/eval-*.json' --model qwen --model gemma [--family F] [--strip='REGEX']` prints per task each model's
+pass rate, runs, median seconds and input tokens, an all-tasks row and the Fisher p with its power note, then the matching ledger rows.
+
 Are repeated runs independent? Fisher's test assumes they are. Run one task about 10 times with a fixed input
 (`--tidepool hint --n 10 --label indep-check`), then `.venv/bin/python tests/check_independence.py 'logs/eval-*-indep-check*.json'`
 counts the distinct transcripts. If most repeat exactly, the model is near-deterministic and the p values from
