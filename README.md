@@ -142,6 +142,8 @@ The tool's description tells the model to start with `uname -a`, then `help`, wh
 
 **A nightly health check (#124).** With a device marked `readonly=diag`, add a schedule in `web.py` with a prompt such as "Check the device NAME for problems over ssh and report what needs attention. First read the skill linux-triage with read_skill." A full pass through the skill can need more than the default 12 steps, so give that schedule a step limit of 20. Treat the report as a prompt to look, not an all-clear: it can report faults on a healthy machine and claim checks it did not run (RESULTS.md). Compare it with the list of commands under it.
 
+**Pre-flight for unattended runs (#201).** `.venv/bin/python preflight.py check --backend ollama --model <id> --need-env --need-notes --need-cmd ssh` checks that the model server lists the model, that at least 10 GB of disk is free (`--min-free-gb`), that `.env` and `notes.md` exist and that the commands are on PATH. It exits 1 on a failure and writes the cause to `logs/last_failure.txt` (the latest failure only: time, step, error), so the morning after shows why a run never started. A script can write the same note with `preflight.py note --step NAME --error TEXT`, and `tests/eval.py --preflight` runs the server and disk checks first and records any crash. It does not check that a command is allowed without an approval prompt.
+
 ## Run
 
 ```bash
