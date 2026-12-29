@@ -2,6 +2,6 @@
   "alpha": 0.1,
   "tasks": [
     {"name": "tidepool-hint", "args": ["--tidepool", "hint"], "looks": [5, 10, 15, 20]},
-    {"name": "fake-radarr-hard", "args": ["--fake-radarr", "--radarr-task", "hard"], "looks": [5, 10, 15, 20]}
+    {"name": "fake-radarr-hard", "args": ["--fake-radarr", "--radarr-task", "hard", "--noted-url", "https://raw.githubusercontent.com/Radarr/Radarr/develop/src/Radarr.Api.V3/openapi.json", "--max-steps", "12", "--run-timeout", "400"], "looks": [5, 10, 15, 20]}
   ]
 }
