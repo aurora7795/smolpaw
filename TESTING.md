@@ -111,6 +111,13 @@ Are repeated runs independent? Fisher's test assumes they are. Run one task abou
 counts the distinct transcripts. If most repeat exactly, the model is near-deterministic and the p values from
 `compare_runs.py` are too optimistic.
 
+Nightly regression watch ([#203](https://github.com/aurora7795/smolpaw/issues/203)): `tests/nightly_tasks.json` lists a small fixed set of tasks and
+the planned looks (5, 10, 15, 20 runs). `.venv/bin/python tests/nightly_watch.py plan --model <id>` prints the `eval.py --resume` command for the
+next batch, and `status` compares tonight's runs with the recorded baseline in `tests/nightly_baseline.json` at those looks: `regression` (tonight is
+clearly below baseline), `ok` or `continue`; it exits 10, 0 or 1 and can write the outcome as JSON for a results ledger. `record --task <name> '<glob>'`
+sets a baseline from earlier logs. No baseline is committed yet: it has to be recorded from real runs on the Mac, and no nightly run has been made, so the
+rule's false-alarm rate on real runs is unmeasured. The decision logic is unit-tested (`tests/test_nightly_watch.py`).
+
 Keep `logs/` outside any git worktree you will delete (it is gitignored, so deleting the worktree deletes the evidence):
 run evals from the main checkout, or copy the `logs/eval-*.json` files out first.
 

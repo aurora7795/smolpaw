@@ -9,6 +9,7 @@ directory can be copied out and used alone. It is not packaged or published.
 | `stats.py` | One-sided Fisher exact p, exact power, a group-sequential stopping rule (`decide`: win, loss, hopeless, continue) |
 | `runlog.py` | Load JSON logs of runs, pool them per group, flag slow outliers, check whether repeats are independent. `Schema` names the fields to read |
 | `checkpoint.py` | Save runs after each run and resume safely: refuses when the settings that make runs poolable changed |
+| `watch.py` | Regression watch: tonight's runs against a fixed baseline count at planned looks (`check`: regression, ok, continue) |
 | `compare.py`, `independence.py` | The reports behind `tests/compare_runs.py` and `tests/check_independence.py` |
 
 ```
