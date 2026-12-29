@@ -11,6 +11,7 @@
 # so each round carries on from the last, and a pilot run made earlier with the same label, model, settings and code
 # (tests/eval.py refuses to mix anything else) counts as the first runs of the gate: pilot reuse. Exit code 0 when decided
 # win, 1 for loss, 2 for hopeless, 3 for an error. Sets the rule before the run: state the criterion in the issue first.
+# Each decided gate (and a plan that runs out) adds a row to logs/ledger.jsonl (tests/ledger.py render prints them).
 # One task per call (a single case; not --housekeeping all). Needs a model server, so it runs on the Mac; the stopping rule itself is unit-tested (tests/test_gate_stats.py).
 cd "$(dirname "$0")/.." || exit 3
 ROOT=$PWD
@@ -35,16 +36,22 @@ arm() { # side n: run the side's eval up to n runs total (resuming), leaving the
   k[$side]=$(grep -E '^  => [0-9]+/[0-9]+ passed' $log | tail -1 | sed -E 's|^  => ([0-9]+)/.*|\1|')
   [[ -n ${k[$side]} ]] || { echo "ERROR: no result line in $log"; exit 3; }
 }
+record() { # one row in logs/ledger.jsonl (#200); a failure here never changes the gate's exit code
+  $PY tests/ledger.py add --task $LABEL --model $MODEL --plan $N --alpha $ALPHA \
+    --arm new="$NEW/logs/eval-*-$LABEL-new.json" --commit new=$($PY -c 'import sys; sys.path.insert(0, "."); from evalstats import ledger; print(ledger.git_commit(sys.argv[1]))' $NEW) \
+    --arm old="$OLD/logs/eval-*-$LABEL-old.json" --commit old=$($PY -c 'import sys; sys.path.insert(0, "."); from evalstats import ledger; print(ledger.git_commit(sys.argv[1]))' $OLD) || echo "WARNING: ledger row not written"
+}
 for ((n = R; n <= N; n += R)); do
   arm old $n "$@"
   arm new $n "$@"
   verdict=$($PY tests/gate_stats.py decide ${k[new]} $n ${k[old]} $n $N $ALPHA)
   echo "$(date '+%H:%M') round $n/$N: new ${k[new]}/$n, old ${k[old]}/$n -> $verdict"
   case $verdict in
-    win) echo "STOP: NEW clearly better"; exit 0 ;;
-    loss) echo "STOP: NEW clearly worse"; exit 1 ;;
-    hopeless) echo "STOP: no difference can be shown at $N per arm"; exit 2 ;;
+    win) echo "STOP: NEW clearly better"; record; exit 0 ;;
+    loss) echo "STOP: NEW clearly worse"; record; exit 1 ;;
+    hopeless) echo "STOP: no difference can be shown at $N per arm"; record; exit 2 ;;
   esac
 done
 echo "DONE: planned $N per arm reached without a decision"
+record
 exit 2

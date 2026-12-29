@@ -5,7 +5,7 @@ import statistics
 import sys
 from pathlib import Path
 
-from . import runlog, stats
+from . import ledger, runlog, stats
 from .runlog import OUTLIER_FACTOR, Schema, load, outliers, pool  # noqa: F401  (re-exported)
 
 
@@ -24,13 +24,16 @@ def main(argv: list[str] | None = None, doc: str | None = None, root: Path | Non
     ap.add_argument("--partial", action="store_true", help="also read the partial logs of cases still running (interim comparison)")
     ap.add_argument("--alpha", type=float, default=0.1, help="p threshold shown as the verdict (default 0.1)")
     ap.add_argument("--plan", type=int, metavar="N", help="planned runs per arm: also print the sequential stopping verdict (win, loss, hopeless, continue)")
+    ap.add_argument("--ledger", nargs="?", const=ledger.DEFAULT_PATH, metavar="FILE", help=f"also append each comparison to the results ledger (default {ledger.DEFAULT_PATH}; see evalstats/ledger.py)")
+    ap.add_argument("--task", help="task name recorded in the ledger (default: the --family text, else the arm names)")
     args = ap.parse_args(argv)
-    arms = []
+    arms, raw = [], {}
     for spec in args.arm:
         name, _, pattern = spec.partition("=")
         if not pattern:
             ap.error(f"--arm needs NAME=GLOB, got {spec!r}")
-        arms.append((name, pool(load(pattern, args.family, args.partial, root, schema), schema)))
+        raw[name] = load(pattern, args.family, args.partial, root, schema)
+        arms.append((name, pool(raw[name], schema)))
     models = sorted({m for _, pooled in arms for m in pooled})
     for model in models:
         print(f"\n{model}")
@@ -52,6 +55,13 @@ def main(argv: list[str] | None = None, doc: str | None = None, root: Path | Non
             if args.plan:
                 print(f"  sequential (plan {args.plan} per arm, alpha {args.alpha}): "
                       f"{stats.decide(a['passed'], a['n'], b['passed'], b['n'], args.plan, args.alpha)}")
+            if args.ledger and not args.partial:  # interim numbers are not a gate outcome
+                ledger_path = Path(args.ledger) if Path(args.ledger).is_absolute() or root is None else root / args.ledger
+                led_row = ledger.make_row(args.task or args.family or f"{a_name}-vs-{b_name}", model,
+                                      ledger.arm_from_logs(a_name, ledger.git_commit(root), raw[a_name], model, schema),
+                                      ledger.arm_from_logs(b_name, ledger.git_commit(root), raw[b_name], model, schema), args.plan, args.alpha)
+                ledger.append(ledger_path, led_row)
+                print(f"  ledger: {led_row['verdict']} recorded in {ledger_path}")
     if args.partial:
         print("\nInterim: logs marked 'still running' are incomplete; do not stop or decide on them (peeking inflates false positives).")
     print("\nSmall n shows little: with 3 runs per arm no difference can reach p below 0.05.")
