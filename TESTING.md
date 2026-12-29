@@ -101,7 +101,7 @@ steps, tokens, mean and median seconds, runs over 5 times the median named with 
 
 Each comparison also prints its power (the chance this many runs per arm would show a 20-point rise over B's rate), so a
 "not below" at 20 runs reads as "too few runs". `--plan N` adds the stopping verdict for a planned N runs per arm:
-win, loss, hopeless or continue (`tests/gate_stats.py`; the rule and its limits are in its docstring). For a gate that
+win, loss, hopeless or continue (`evalstats/stats.py`, also run as `tests/gate_stats.py`; the rule and its limits are in its docstring). For a gate that
 stops by that rule, with the two arms interleaved round by round, use `tests/gate_interleaved.sh` (usage in its header;
 it needs a model server). A pilot run made with the same `--label`, model, settings and code is picked up by its
 `--resume` and counts as the gate's first runs.

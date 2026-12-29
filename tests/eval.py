@@ -50,6 +50,7 @@ import smolagents  # noqa: E402
 from smolagents.memory import ActionStep  # noqa: E402
 from smolagents.utils import AgentMaxStepsError, AgentParsingError  # noqa: E402
 from tests import progress  # noqa: E402
+from evalstats import checkpoint  # noqa: E402
 from tests import fake_radarr, housekeeping_fixture, linux_fixture, probe_fixture, readonly_fixture, real_radarr, toplist_fixture, tracking_fixture  # noqa: E402
 
 LMS = Path.home() / ".lmstudio/bin/lms"
@@ -558,8 +559,7 @@ def _case_meta(args, label: str, ctx: int | None) -> dict:
             "system_prompt": os.environ.get("SMOLPAW_SYSTEM_PROMPT", "compact-final"), "code": _code_state()}
 
 
-def _count(results) -> int:
-    return sum(len(v) for v in results.values()) if isinstance(results, dict) else len(results)
+_count = checkpoint.count
 
 
 def open_checkpoint(args, label: str, ctx: int | None, total: int):
@@ -567,24 +567,21 @@ def open_checkpoint(args, label: str, ctx: int | None, total: int):
 
     A checkpoint left by an earlier, unfinished invocation is replaced unless --resume is given. A resume refuses to
     continue when anything in _case_meta differs, since the pooled counts would not compare. Raises CaseDone when the
-    case was already finished and saved (the log names are in the exception)."""
+    case was already finished and saved (the log names are in the exception). The file handling is evalstats.checkpoint."""
     global CKPT
     path = ROOT / "logs" / f"partial-{safe_name(args.backend)}-{safe_name(args.model)}-{safe_name(label)}.json"
     meta = _case_meta(args, label, ctx)
-    kept, old = None, {}
-    if args.resume and path.exists():
-        old = json.loads(path.read_text())
-        if old["meta"] != meta:
-            diff = ", ".join(f"{k}: {old['meta'].get(k)!r} -> {meta[k]!r}" for k in meta if old["meta"].get(k) != meta[k])
-            raise SystemExit(f"--resume: {path.name} was made with different settings ({diff}). "
-                             "Delete it to start the case again.")
-        if old.get("complete") and _count(old["results"]) >= total:
-            raise CaseDone(", ".join(old.get("logs", [])) or path.name)
-        kept = old["results"]
-        if kept and _count(kept):
-            print(f"  resuming {label}: {_count(kept)} runs kept from {path.name}")
-    CKPT = {"path": path, "meta": meta, "total": total, "started": len(SAVED),
-            "prompt": old.get("prompt", "") if kept is not None else "", "expect": old.get("expect", []) if kept is not None else []}
+    cp = checkpoint.Checkpoint(path, meta, total)
+    try:
+        kept = cp.open(args.resume)
+    except checkpoint.Mismatch as e:
+        raise SystemExit(f"--resume: {e}. Delete it to start the case again.")
+    except checkpoint.Finished as e:
+        raise CaseDone(str(e))
+    if kept and _count(kept):
+        print(f"  resuming {label}: {_count(kept)} runs kept from {path.name}")
+    CKPT = {"path": path, "meta": meta, "total": total, "started": len(SAVED), "cp": cp,
+            "prompt": cp.prompt if kept is not None else "", "expect": cp.expect if kept is not None else []}
     return kept
 
 
@@ -593,11 +590,7 @@ def tick(args, results, prompt: str = "", expects=(), last: bool = False) -> Non
     when the next run could not finish before --stop-by."""
     if CKPT is None:
         return
-    CKPT["path"].parent.mkdir(exist_ok=True)
-    tmp = CKPT["path"].with_suffix(".tmp")
-    tmp.write_text(json.dumps({"meta": CKPT["meta"], "total": CKPT["total"], "prompt": prompt, "expect": list(expects),
-                               "results": results, "complete": False}))
-    tmp.replace(CKPT["path"])
+    CKPT["cp"].save(results, prompt, expects)
     if not last and STOP_BY and time.time() + (args.run_timeout or 600) > STOP_BY:
         print(f"STOPPED BY TIME (--stop-by): {_count(results)} of {CKPT['total']} runs saved in {CKPT['path'].name}; "
               "run the same command with --resume to continue")
@@ -619,10 +612,8 @@ def resumable(fn):
 
 def finish_case() -> None:
     global CKPT
-    if CKPT and CKPT["path"].exists():
-        data = json.loads(CKPT["path"].read_text())
-        data.update(complete=True, logs=SAVED[CKPT["started"]:])
-        CKPT["path"].write_text(json.dumps(data))
+    if CKPT:
+        CKPT["cp"].complete(SAVED[CKPT["started"]:])
     CKPT = None
 
 
