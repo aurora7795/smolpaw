@@ -1,0 +1,7 @@
+{
+  "alpha": 0.1,
+  "tasks": [
+    {"name": "tidepool-hint", "args": ["--tidepool", "hint"], "looks": [5, 10, 15, 20]},
+    {"name": "fake-radarr-hard", "args": ["--fake-radarr", "--radarr-task", "hard"], "looks": [5, 10, 15, 20]}
+  ]
+}
