@@ -11,8 +11,9 @@ from .runlog import OUTLIER_FACTOR, Schema, load, outliers, pool  # noqa: F401  
 
 def row(name: str, model: str, m: dict) -> str:
     n = m["n"]
+    running = f", {m['partial']} still running" if m["partial"] else ""
     return (f"{name:<12} {model:<22} {m['passed']:>3}/{n:<3} passed  {m['stalled']:>2} stalled  "
-            f"{m['steps'] / n:>5.1f} steps  {m['tokens'] / n:>7.0f} in-tokens  mean {m['secs'] / n:>4.0f}s median {statistics.median(t for t, _, _ in m['times']):>4.0f}s  ({m['files']} logs{f", {m['partial']} still running" if m['partial'] else ''})")
+            f"{m['steps'] / n:>5.1f} steps  {m['tokens'] / n:>7.0f} in-tokens  mean {m['secs'] / n:>4.0f}s median {statistics.median(t for t, _, _ in m['times']):>4.0f}s  ({m['files']} logs{running})")
 
 
 def main(argv: list[str] | None = None, doc: str | None = None, root: Path | None = None, schema: Schema = Schema(),
