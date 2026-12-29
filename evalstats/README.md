@@ -10,6 +10,7 @@ directory can be copied out and used alone. It is not packaged or published.
 | `runlog.py` | Load JSON logs of runs, pool them per group, flag slow outliers, check whether repeats are independent. `Schema` names the fields to read |
 | `checkpoint.py` | Save runs after each run and resume safely: refuses when the settings that make runs poolable changed |
 | `ledger.py`, `modeltable.py` | The append-only gate ledger (`ledger add`, `ledger render`) and the cross-model table (`models`) |
+| `watch.py` | Regression watch: tonight's runs against a fixed baseline count at planned looks (`check`: regression, ok, continue) |
 | `compare.py`, `independence.py` | The reports behind `tests/compare_runs.py` and `tests/check_independence.py` |
 
 ```
