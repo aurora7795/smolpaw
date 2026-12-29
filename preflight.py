@@ -6,17 +6,20 @@
 `check` prints one line per check and exits 1 if any failed, after writing the failure to logs/last_failure.txt,
 so the next morning shows why a run never started. `note` writes the same file from a shell script's error path.
 The file holds the latest failure only (a later one replaces it); `clear` removes it after a good start.
-Not checked here: that a command is allowed without an approval prompt, which needs a run on the real setup.
+Stalls (a scheduled session waiting on a permission prompt cannot write a note itself): the task calls `start` when it
+begins, `beat --step ...` as it goes and `finish` when done; `watch --max-silent-min 30` is run from outside Claude (cron,
+launchd or the morning report) and, if a started run has gone quiet, writes the note and exits 1.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import sys
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import model_choice
@@ -24,6 +27,7 @@ import model_choice
 ROOT = Path(__file__).resolve().parent
 NOTE = ROOT / "logs" / "last_failure.txt"
 MIN_FREE_GB = 10.0
+STATE = ROOT / "logs" / "run-state.json"
 
 
 def write_note(step: str, error: str, path: Path | None = None, now: datetime | None = None) -> Path:
@@ -41,6 +45,50 @@ def write_note(step: str, error: str, path: Path | None = None, now: datetime | 
 
 def clear_note(path: Path | None = None) -> None:
     (path or NOTE).unlink(missing_ok=True)
+
+
+def _now(now: datetime | None) -> datetime:
+    return now or datetime.now()
+
+
+def start_run(task: str, path: Path | None = None, now: datetime | None = None) -> None:
+    """Mark a run as started (replaces any earlier state); it counts as running until `finish_run`."""
+    beat_run("start", task, path, now)
+
+
+def beat_run(step: str, task: str | None = None, path: Path | None = None, now: datetime | None = None) -> None:
+    path = path or STATE
+    old = {}
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    state = {"task": task or old.get("task", "?"), "step": step, "beat": _now(now).isoformat(timespec="seconds")}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(state), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def finish_run(path: Path | None = None) -> None:
+    (path or STATE).unlink(missing_ok=True)
+
+
+def watch_run(max_silent_min: float, path: Path | None = None, note: Path | None = None,
+              now: datetime | None = None) -> str | None:
+    """None if no run is open or it beat recently; else the problem, after writing the failure note."""
+    try:
+        state = json.loads((path or STATE).read_text(encoding="utf-8"))
+        last = datetime.fromisoformat(state["beat"])
+    except (OSError, ValueError, KeyError):
+        return None
+    silent = _now(now) - last
+    if silent <= timedelta(minutes=max_silent_min):
+        return None
+    problem = (f"no progress for {int(silent.total_seconds() // 60)} min since {last:%H:%M} at step "
+               f"{state.get('step', '?')!r}; a permission prompt or a hang is likely")
+    write_note(f"stalled: {state.get('task', '?')}", problem, note, now)
+    return problem
 
 
 def check_server(backend: str, model: str | None, listing: Callable[[str], list[str] | None] | None = None) -> str | None:
@@ -103,10 +151,31 @@ def main(argv: list[str] | None = None) -> int:
     n.add_argument("--error", required=True)
     n.add_argument("--note", type=Path, default=None)
     sub.add_parser("clear", help="remove the failure note")
+    st = sub.add_parser("start", help="mark an unattended run as started")
+    st.add_argument("--task", required=True)
+    b = sub.add_parser("beat", help="record progress of the run, with the step it is on")
+    b.add_argument("--step", required=True)
+    sub.add_parser("finish", help="mark the run as finished (no stall to report)")
+    w = sub.add_parser("watch", help="from outside Claude: write the note and exit 1 if a started run has gone quiet")
+    w.add_argument("--max-silent-min", type=float, default=30.0)
+    w.add_argument("--note", type=Path, default=None)
     args = ap.parse_args(argv)
     if args.cmd == "note":
         print(f"wrote {write_note(args.step, args.error, args.note)}")
         return 0
+    if args.cmd == "start":
+        start_run(args.task)
+        return 0
+    if args.cmd == "beat":
+        beat_run(args.step)
+        return 0
+    if args.cmd == "finish":
+        finish_run()
+        return 0
+    if args.cmd == "watch":
+        problem = watch_run(args.max_silent_min, note=args.note)
+        print(problem or "ok: no stalled run")
+        return 1 if problem else 0
     if args.cmd == "clear":
         clear_note()
         return 0
