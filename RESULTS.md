@@ -2206,3 +2206,39 @@ Criterion, stated before the runs: healthy box clearly more passes than old; the
 - Per case (old to new): Gemma `full_inodes` 12 to 16, `smart_fail` 15 to 16, `bad_resolver` 18 to 19, `oom_kill` 13 to 11, `full_disk` and `crash_loop` level. Qwen `crash_loop` 2 to 6, `oom_kill` 13 to 9, `full_inodes` 4 to 3, others level. Per-case n=20 is too small to read these individually.
 - Cost: Gemma about 54 s per run, Qwen3 8B about 147 s per run (the full gate took about 13 hours).
 - Logs: `logs/eval-20261226-*-health167-{old,new}-{gemma,qwen}.json`.
+
+## Overnight measurements, 2026-12-29: #167 on Qwen 3.5 9B, #198 independence and first interleaved gate
+
+Run on the Mac mini with `qwen3.5:9b` and `gemma4:e4b` (Ollama). Measurement only, no change to prompts or tools.
+
+### #167 triage skill, Qwen 3.5 9B (replaces the deleted `qwen3:8b` rows above)
+
+`tests/eval.py --backend ollama --model qwen3.5:9b --ctx 32768 --max-steps 12 --run-timeout 400 --linux all --health-check --n 20`, old skill against new skill, 20 runs per case.
+
+| | Healthy box | Six fault cases pooled | All seven |
+|---|---|---|---|
+| Qwen 3.5 9B, old | 3/20 | 63/120 | 66/140 |
+| Qwen 3.5 9B, new | 5/20 | 65/120 | 70/140 |
+
+- One-sided Fisher for old better than new: p=0.725 on all seven, 0.651 on the faults, 0.882 on the healthy case. The new skill is not worse on faults. The healthy-box gain is not clear: power at n=20 is about 41%.
+- 29 stalled runs on the old arm and 31 on the new arm.
+- The merge gate's improvement condition was already met by Gemma (17/20 against 3/20, section above).
+
+### #198 independence check (`--tidepool hint --n 10`)
+
+- Qwen 3.5 9B: 10 of 10 distinct transcripts, 8 distinct (steps, tokens) pairs: runs look independent.
+- Gemma 4 E4B: 8 distinct transcripts of 10, two repeats: partly repeated.
+- Weak evidence at n=10.
+
+### #198 first interleaved gate (`tests/gate_interleaved.sh`)
+
+Qwen 3.5 9B, `--fake-radarr --radarr-task hard`, old (no path hint) against new (main with the hint), N=40, R=10.
+
+| Round | New | Old |
+|---|---|---|
+| 10 | 6/10 | 3/10 |
+| 20 | 10/20 | 9/20 |
+| 30 | 16/30 | 14/30 |
+
+- Stopping rule returned "hopeless" at 30 runs per arm: no detectable effect of the hint on this model. 6 stalls per arm. About 1 h 16 min.
+- Logs: `logs/gate-interleaved/g198-radarr-{old,new}-qwen3.5_9b.log`.
