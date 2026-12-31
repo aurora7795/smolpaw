@@ -108,7 +108,16 @@ def files(case: str, seed: int) -> dict[str, str]:
     """The box's readable files. Logs say the same as the journal, so reading them is a fair route to the evidence."""
     n = names(seed)
     journal = _journal(case, n)
+    conf = {}
+    if case == "crash_loop":  # the file the journal names, so reading it is a fair route to the evidence
+        u = n["unit"]
+        lines = [f"# {u} settings", "[main]", "workers = 4", "listen = 127.0.0.1:8080", "log_level = info", "retry_seconds = 30",
+                 "queue_dir = /var/spool/" + u, "state_file = /var/lib/" + u + "/state", "pid_file = /run/" + u + ".pid",
+                 "timeout = 60", "max_requests = 5000", "[cache]", "size_mb = 128",
+                 "ttl = 15 minutes   # not a number of seconds", "[tls]", "enabled = false"]
+        conf = {f"/etc/{u}/{u}.conf": "\n".join(lines)}
     return {
+        **conf,
         "/etc/resolv.conf": f"nameserver {'10.9.9.250' if case == 'bad_resolver' else '10.9.9.1'}",
         "/etc/apt/sources.list": "deb http://deb.debian.org/debian bookworm main",
         "/etc/os-release": 'PRETTY_NAME="Debian GNU/Linux 12"',
