@@ -2242,3 +2242,22 @@ Qwen 3.5 9B, `--fake-radarr --radarr-task hard`, old (no path hint) against new 
 
 - Stopping rule returned "hopeless" at 30 runs per arm: no detectable effect of the hint on this model. 6 stalls per arm. About 1 h 16 min.
 - Logs: `logs/gate-interleaved/g198-radarr-{old,new}-qwen3.5_9b.log`.
+
+## Step limit for the scheduled health check: 12 against 20 (#124, #57, 2026-12-30 and 12-31)
+
+`tests/eval.py --backend ollama --ctx 32768 --run-timeout 400 --linux CASE --health-check --n 20`, `--max-steps 12` (label steps12) against `--max-steps 20` (steps20), main at 8c70144 (Qwen) and dbc7f0d (Gemma), 20 runs per case per arm, arms back to back per case (not interleaved).
+
+Criterion, stated before each run (logs/nightly-steplimit-criterion-2026-12-30.txt and the Gemma file of the same date): 20 steps is worth adopting if the healthy box passes more (one-sided Fisher p < 0.1) and the six faults pooled are not worse beyond noise (p for 12 better not below 0.1). The Gemma criterion was written after seeing Qwen's result.
+
+| | Healthy box | Six faults pooled |
+|---|---|---|
+| Qwen 3.5 9B, 12 steps | 7/20 | 55/120 |
+| Qwen 3.5 9B, 20 steps | 18/20 (p=0.0004) | 70/120 (p=0.035) |
+| Gemma 4 E4B, 12 steps | 13/20 | 84/120 |
+| Gemma 4 E4B, 20 steps | 20/20 (p=0.004) | 94/120 (p=0.092) |
+
+- Result: gate passed. Neither model is worse; both pass more on the healthy box. Runs that hit the step cap at 12 steps: Qwen 13 healthy and 14 on faults, Gemma 4 and 15; none at 20 on faults. Mean time per run did not rise (Gemma 55 s in both).
+- Qwen's fault gain comes mostly from `bad_resolver` (8/20 to 18/20); without it 47/100 against 52/100 (p=0.29). Gemma without `bad_resolver`: 65/100 to 74/100 (p=0.11). Per case n=20 is too small to read: Gemma `smart_fail` went 16/20 to 14/20.
+- Caveat: `crash_loop` scores are probably held down by the fixture, which has no config file for the error its journal names (runs that tried to read one passed 20/74, the rest 6/6; an association from logs, not a tested cause). It affects both arms.
+- Change made: the nightly health-check schedule now has a step limit of 20 (its own setting; the global default stays 12).
+- Logs: `logs/eval-2026123*-*-linux-*-steps{12,20}.json`.
