@@ -42,6 +42,10 @@ for case, line, marker in [
 ]:
     check(f"{case}: `{line}` shows the fault, the healthy box does not", marker in out(case, line) and marker not in out("healthy", line))
 check("a full inode table leaves df -h looking fine", "100%" not in out("full_inodes", "df -h"))
+check("crash_loop: the config file the journal names exists and line 14 is the bad one",
+      out("crash_loop", "cat /etc/reportd/reportd.conf").splitlines()[13].startswith("ttl = 15 minutes")
+      and "No such file" in out("healthy", "cat /etc/reportd/reportd.conf")
+      and "No such file" in out("full_disk", "cat /etc/reportd/reportd.conf"))
 check("the seed changes the planted name", "syncagent" in out("crash_loop", "systemctl --failed", 1))
 
 # --- shell handling, and nothing is ever executed ---
