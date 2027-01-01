@@ -2261,3 +2261,20 @@ Criterion, stated before each run (logs/nightly-steplimit-criterion-2026-12-30.t
 - Caveat: `crash_loop` is the weakest case. The fixture's journal names a config file that did not exist; it was added on 2026-12-31, but the health check declines `cat` and `head` of it (not on the `readonly=diag` list), so no run could read it and scores did not change (Gemma 12 steps 7/20 to 6/20, 20 steps 12/20 to 14/20; Qwen 3/20 to 1/20 and 4/20 to 5/20). An earlier reading that the missing file held scores down was wrong. Qwen's stalls on this case come mostly from the repeated-results stop rule counting different declined commands as repeats (nightly report 2027-01-01).
 - Change made: the nightly health-check schedule now has a step limit of 20 (its own setting; the global default stays 12).
 - Logs: `logs/eval-2026123*-*-linux-*-steps{12,20}.json`.
+
+## Declined results are not repeats: merge gate for the second stall rule (#77, 2027-01-01)
+
+`tests/eval.py --backend ollama --ctx 32768 --max-steps 20 --run-timeout 400 --linux CASE --health-check --n 20`, old = main 17be99b, new = branch `fix/declined-not-repeat` 37a31ca (a `DECLINED` result is never counted as a repeated result; `agent.py` `step_trace`), four cases (healthy, `full_disk`, `full_inodes`, `crash_loop`), 20 runs per case per arm, arms back to back.
+
+Criterion, written before the runs (logs/gate-declined-criterion-2027-01-01.txt): merge if neither model is worse beyond noise (old better, one-sided Fisher, p not below 0.1, healthy case included) and at least one model clearly improves (new better, p below 0.1, four cases pooled). Applied as written.
+
+| | Healthy | `full_disk` | `full_inodes` | `crash_loop` | Pooled (old to new) |
+|---|---|---|---|---|---|
+| Qwen 3.5 9B, old | 19/20 | 8/20 | 9/20 | 5/20 | 41/80, 21 stalled |
+| Qwen 3.5 9B, new | 19/20 | 16/20 | 18/20 | 10/20 | 63/80, 0 stalled (p<0.001) |
+| Gemma 4 E4B, old | 20/20 | 17/20 | 17/20 | 11/20 | 65/80 |
+| Gemma 4 E4B, new | 19/20 | 14/20 | 18/20 | 15/20 | 66/80 (p=0.50) |
+
+- Result: gate passed. Qwen clearly improves and Gemma is level (its `full_disk` dip, 17/20 to 14/20, is within noise and the old arm had no stalls). Qwen's runs take longer because they are no longer cut short (mean about 68 s against 46 s).
+- Limits: two models, one day, arms not interleaved; per-case n=20 is too small to read single cases.
+- Logs: `eval-20270101-*-linux-*-dr-{old,new}.json` in the two worktrees' `logs/`.
