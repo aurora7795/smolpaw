@@ -234,7 +234,12 @@ def step_trace(steps: list[ActionStep]) -> list[dict]:
     trace = []
     for s in steps:
         obs = (s.observations or "").strip()
-        trace.append({"call": _tool_calls_key(s.tool_calls), "failed": _is_failure(s), "repeat": bool(obs) and obs in seen})
+        # A declined action returns the same text whatever was asked, so it says nothing about progress: different
+        # declined commands must not look like repeated results. The same call declined three times still trips the
+        # first rule (STALL_WINDOW).
+        declined = obs.startswith("DECLINED")
+        trace.append({"call": _tool_calls_key(s.tool_calls), "failed": _is_failure(s),
+                      "repeat": bool(obs) and obs in seen and not declined})
         seen.add(obs)
     return trace
 

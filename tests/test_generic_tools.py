@@ -1964,8 +1964,13 @@ check("check_stall applies the failing-steps rule when its limit is set", a.inte
 _agent.STALL_FAILS, _agent.STALL_REPEATS = 0, 2
 a = _FakeAgent([_bad(i) for i in range(3)])
 check_stall(a.memory.steps[-1], a)
-check("repeats limit 2 is the default: a declined action answered the same way three times stops the run",
-      a.interrupted and "repeated earlier results" in a.stall_reason)
+check("declined results are not repeats (the text is the same whatever was asked): different declined commands do not stop a run",
+      not a.interrupted)
+_dsame = lambda: _step([ToolCall("run_shell", {"cmd": "cat /etc/x"}, "x")], observations="DECLINED: no")  # noqa: E731
+a = _FakeAgent([_dsame() for _ in range(STALL_WINDOW)])
+check_stall(a.memory.steps[-1], a)
+check("the same call declined again and again still stops a run (first rule)", a.interrupted and "failed" in a.stall_reason)
+check("a declined result is never marked as a repeat", not any(t["repeat"] for t in step_trace([_bad(i) for i in range(4)])))
 a = _FakeAgent([_step([ToolCall("read_file", {"p": f"p{i}"}, "x")], observations=f"text {i}") for i in range(4)])
 check_stall(a.memory.steps[-1], a)
 check("four different successful results are progress", not a.interrupted)
