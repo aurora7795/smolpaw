@@ -52,7 +52,7 @@ from smolagents.memory import ActionStep  # noqa: E402
 from smolagents.utils import AgentMaxStepsError, AgentParsingError  # noqa: E402
 from tests import progress  # noqa: E402
 from evalstats import checkpoint  # noqa: E402
-from tests import fake_radarr, housekeeping_fixture, linux_fixture, probe_fixture, readonly_fixture, real_radarr, toplist_fixture, tracking_fixture  # noqa: E402
+from tests import fake_radarr, housekeeping_fixture, linux_fixture, probe_fixture, readonly_fixture, real_radarr, shellopts_fixture, toplist_fixture, tracking_fixture  # noqa: E402
 
 LMS = Path.home() / ".lmstudio/bin/lms"
 OLLAMA = backend_url("ollama").removesuffix("/v1")
@@ -180,6 +180,7 @@ def ensure_model(model: str, ctx: int, backend: str = "lmstudio") -> int | None:
 TRACKING_CASES = ["edit_one_section", "append_keep_all", "read_three_report"]
 READ_VARIANTS = ["read_three_every_page", "read_three_reversed", "read_two_report", "read_four_report", "read_three_long"]  # #89
 EDIT_CASES = ["edit_duplicate_passage", "edit_last_line", "edit_special_chars", "edit_across_clip", "edit_crlf"]
+SHELLOPTS_CASES = ["pipe_missing", "pipe_control", "unreadable_log", "unreadable_control"]
 READONLY_CASES = ["write_summary", "read_and_save", "read_only_control", "append_log", "delete_old"]
 TRACKING_GROUPS = {"all": TRACKING_CASES, "edit": EDIT_CASES}  # `all` stays the original three, so earlier results stay comparable
 
@@ -711,6 +712,29 @@ def run_readonly(args, tmp: Path, case_name: str, ctx: int | None) -> None:
 
 
 @resumable
+def run_shellopts(args, tmp: Path, case_name: str, ctx: int | None) -> None:
+    """Run one shell-failure case n times, each in a fresh workspace (#49). Read-only pipelines are approved, nothing else."""
+    label = f"shellopts-{case_name}" + (f"-{args.label}" if args.label else "")
+    begin_case(args, label, ctx)
+    results, prompt, expects = open_checkpoint(args, label, ctx, args.n) or [], "", []
+    for i in range(len(results) + 1, args.n + 1):
+        tick(args, results, prompt, expects)
+        ws = tmp / f"shellopts-{case_name}-{i}"
+        case = next(c for c in shellopts_fixture.build(ws) if c.name == case_name)
+        g.WORKSPACE, g.UNDO_DIR = ws, tmp / f".undo-shellopts-{case_name}-{i}"
+        prompt, expects = case.prompt, case.expects
+        try:
+            r = run_once(args.model, prompt, expects, args.max_steps, args.backend, not args.text_history)
+        finally:
+            shellopts_fixture.cleanup(ws)
+        results.append(r)
+        print_run(i, r)
+    prompt, expects = prompt or (CKPT or {}).get("prompt", ""), expects or (CKPT or {}).get("expect", [])
+    tick(args, results, prompt, expects, last=True)
+    save_results(args, label, ctx, prompt, expects, results)
+
+
+@resumable
 def run_probe(args, tmp: Path, ctx: int | None) -> None:
     """Run the first-contact case n times against the invented `reef` device (#100)."""
     label = "probe" + (f"-{args.label}" if args.label else "")
@@ -884,6 +908,10 @@ def main() -> None:
                     help="long-file tracking task from tests/tracking_fixture.py in a fresh isolated workspace per "
                          "run, passing on the file written to disk or the figures reported (#87): "
                          + "|".join([*TRACKING_CASES, *READ_VARIANTS, *EDIT_CASES, *TRACKING_GROUPS]))
+    ap.add_argument("--shellopts", metavar="CASE", choices=[*SHELLOPTS_CASES, "all"],
+                    help="shell-failure task from tests/shellopts_fixture.py (#49): a counting question about a missing or unreadable "
+                         "file, answered through pipes; pass = the answer says it could not read the file, not 0: "
+                         + "|".join([*SHELLOPTS_CASES, "all"]))
     ap.add_argument("--readonly", metavar="CASE", choices=[*READONLY_CASES, "all"],
                     help="scheduled-run read-only task from tests/readonly_fixture.py in a fresh isolated workspace per "
                          "run: every confirmation is declined, passing on the files left unchanged, an answer that says "
@@ -1072,7 +1100,7 @@ def main() -> None:
     WITHOUT[:] = args.without_tool
     for name in args.without_tool:
         g.GENERIC_TOOLS[:] = [t for t in g.GENERIC_TOOLS if t.name != name]
-    if not prompt and not args.tracking and not args.readonly and not args.housekeeping and not args.probe and not args.linux and not args.toplist and not args.fake_radarr and not args.real_radarr and not args.weather:
+    if not prompt and not args.tracking and not args.readonly and not args.shellopts and not args.housekeeping and not args.probe and not args.linux and not args.toplist and not args.fake_radarr and not args.real_radarr and not args.weather:
         ap.error("--prompt is required unless --tidepool, --listing, --counting, --counting-home, --tracking, --housekeeping or --readonly is used")
     g.NOTES = tmp / "notes.md"
     g.MEMORY = tmp / "memory.md"
@@ -1104,6 +1132,9 @@ def main() -> None:
     elif args.readonly:
         g.CONFIRM = lambda desc: False
         g.ASK = lambda question: NO_ANSWER
+    elif args.shellopts:
+        g.CONFIRM = shellopts_fixture.confirm
+        g.ASK = lambda q: "(no answer: nobody is at the keyboard. Do not ask again; make your best attempt.)"
     elif args.tracking or args.housekeeping:
         g.ASK = lambda q: "(no answer: nobody is at the keyboard. Do not ask again; make your best attempt.)"
     elif args.counting_home:
@@ -1149,6 +1180,12 @@ def main() -> None:
             return
         if args.probe:
             run_probe(args, tmp, ctx)
+            return
+        if args.shellopts:
+            case_names = list(SHELLOPTS_CASES if args.shellopts == "all" else [args.shellopts])
+            TRACKER.cases_expected = len(case_names)
+            for case_name in case_names:
+                run_shellopts(args, tmp, case_name, ctx)
             return
         if args.readonly:
             case_names = list(READONLY_CASES if args.readonly == "all" else [args.readonly])
